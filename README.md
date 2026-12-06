@@ -4,7 +4,7 @@ PureStream is a neutral, native Android IPTV and media player built with Kotlin 
 
 ## Core Principles
 
-- **Neutral Player**: Ships with **no** playlists, **no** channels, **no** addons, and **no** content links. All sources are supplied by the user.
+- **Neutral Player**: Ships with **no** playlists, **no** channels, and **no** video stream links (all IPTV and playable stream sources are supplied by the user; Cinemeta `v3-cinemeta.strem.io` is pre-configured solely for movie/series catalogs and metadata and can be disabled or removed).
 - **In-App AI Assistant (Gemini via Firebase AI Logic + App Check)**:
   - Chat and voice assistant (using Android speech recognition), reachable from a button on every screen, acting as the main search and control agent for the app via Gemini function calling.
   - Uses **Firebase AI Logic** with **Firebase App Check** — no raw API keys may ever be placed in the app.
@@ -45,6 +45,6 @@ All features live under `com.example` in separate packages with clear boundaries
 2. **Playback & Favorites (Done)**: Media3 ExoPlayer (HLS & MPEG-TS fallback), full-screen overlay, audio/subtitle tracks, aspect ratio, channel zapping, Favorites, Recents, User-Agent & buffer settings.
 3. **AI Assistant v1 — Live TV (Done)**: Gemini via Firebase AI Logic + App Check (no raw API key), Live TV tools (`search_channels`, `play_channel`, `add_favorite`, `remove_favorite`, `open_screen`), voice input, tappable channel chips, privacy boundary, and Settings toggle.
 4. **TV Guide (EPG) (Done)**: Auto XMLTV discovery (M3U `url-tvg`/`x-tvg-url`, Xtream `xmltv.php`) and custom XMLTV URLs (.xml and .xml.gz), streaming XmlPullParser with memory-safe batching into Room and 12h-7d window retention, WorkManager 12h periodic refresh + manual sync, priority channel matching (`tvg-id` exact/case-insensitive > normalized channel name > manual fix match dialog), timezone offset handling & Settings > Guide manual time shift (-12h..+12h), full Guide grid screen with synchronized horizontal/vertical scrolling, Now indicator line, Jump to now button, program details sheet with Watch action, Now/Next progress bars in channel list and player overlay, and AI assistant tools `search_guide` and `whats_on_now`.
-5. **Movies & Series (Stremio-style Addons)**: Paste addon URLs, read `manifest.json`, browse catalogs & details, and play direct-URL streams.
+5. **Movies & Series (Stremio-style Addons) (Done)**: Settings > Addons (paste `https://.../manifest.json` or `stremio://` links, show domain only, never log or leak addon URLs, enable/disable, reorder, remove), Stremio protocol routing (`catalog`, `meta`, `stream`, `subtitles`, series `id:season:episode`), adaptive Movies & Series tab (Home catalog rows, Discover type/genre filters & Load more, parallel catalog search), Details screen (poster, backdrop, year, rating, cast, season/episode picker, Watch & My list), parallel Stream lookup (direct playback with `behaviorHints.proxyHeaders`, side-loaded subtitles, external link intent, torrent marked unsupported), 8s per-addon timeout & 10m catalog cache, Continue Watching position persistence, and AI assistant tools `search_titles`, `get_title_details`, `list_streams`, and `play_stream`.
 6. **Later**: Catch-up, recording, reminders, backup/restore, Picture-in-Picture.
 

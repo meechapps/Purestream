@@ -1,0 +1,876 @@
+package com.example.vod
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.addons.data.AddonStatusItem
+import com.example.addons.data.StremioMetaDetails
+import com.example.addons.data.StremioMetaVideo
+import com.example.addons.data.StremioStream
+import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.tvFocusStyle
+import com.example.vod.data.AddonStreamsGroup
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun VodDetailsScreen(
+    viewModel: VodDetailsViewModel,
+    onNavigateBack: () -> Unit,
+    onPlaySession: (sessionId: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val adaptiveInfo = LocalAdaptiveLayoutInfo.current
+    val context = LocalContext.current
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("vod_details_screen"),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = {
+                    Text(
+                        text = uiState.details?.name.orEmpty(),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(CircleShape)
+                            .testTag("vod_details_back"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            )
+        },
+    ) { innerPadding ->
+        val details = uiState.details
+        if (uiState.isLoadingDetails && details == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+            return@Scaffold
+        }
+
+        if (details == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.vod_details_unavailable),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Scaffold
+        }
+
+        if (adaptiveInfo.isWideScreen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(if (uiState.seasons.isNotEmpty()) 1.15f else 1f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 36.dp),
+                ) {
+                    item(key = "hero_wide") {
+                        DetailsBackdropAndHeader(
+                            details = details,
+                            inMyList = uiState.inMyList,
+                            selectedEpisode = uiState.selectedEpisode,
+                            onWatchClick = viewModel::openStreamsForCurrentSelection,
+                            onToggleMyList = viewModel::toggleMyList,
+                        )
+                    }
+                    item(key = "meta_wide") {
+                        DetailsBodyMetadata(
+                            details = details,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+                }
+
+                if (uiState.seasons.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .fillMaxHeight()
+                            .padding(start = 8.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
+                    ) {
+                        SeasonAndEpisodesSection(
+                            seasons = uiState.seasons,
+                            selectedSeason = uiState.selectedSeason,
+                            episodes = uiState.seasonEpisodes,
+                            selectedEpisodeId = uiState.selectedEpisode?.id,
+                            onSelectSeason = viewModel::selectSeason,
+                            onSelectEpisode = viewModel::openStreamsForEpisode,
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(bottom = 48.dp),
+            ) {
+                item(key = "hero_phone") {
+                    DetailsBackdropAndHeader(
+                        details = details,
+                        inMyList = uiState.inMyList,
+                        selectedEpisode = uiState.selectedEpisode,
+                        onWatchClick = viewModel::openStreamsForCurrentSelection,
+                        onToggleMyList = viewModel::toggleMyList,
+                    )
+                }
+                item(key = "meta_phone") {
+                    DetailsBodyMetadata(
+                        details = details,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (uiState.seasons.isNotEmpty()) {
+                    item(key = "seasons_phone") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        SeasonSelectorRow(
+                            seasons = uiState.seasons,
+                            selectedSeason = uiState.selectedSeason,
+                            onSelectSeason = viewModel::selectSeason,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    items(
+                        items = uiState.seasonEpisodes,
+                        key = { "ep_${it.id}" },
+                    ) { episode ->
+                        EpisodeRowCard(
+                            episode = episode,
+                            isSelected = episode.id == uiState.selectedEpisode?.id,
+                            onClick = { viewModel.openStreamsForEpisode(episode) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (uiState.isStreamSheetOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissStreamSheet,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            StreamsPickerSheetContent(
+                isLoading = uiState.isLoadingStreams,
+                selectedEpisode = uiState.selectedEpisode,
+                groups = uiState.streamGroups,
+                statuses = uiState.streamStatuses,
+                onSelectDirectStream = { stream ->
+                    viewModel.launchDirectStream(stream, onPlaySession)
+                },
+                onOpenExternalStream = { externalUrl ->
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUrl))
+                        context.startActivity(intent)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailsBackdropAndHeader(
+    details: StremioMetaDetails,
+    inMyList: Boolean,
+    selectedEpisode: StremioMetaVideo?,
+    onWatchClick: () -> Unit,
+    onToggleMyList: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            val backdrop = details.backgroundUrl.ifBlank { details.posterUrl }
+            if (backdrop.isNotBlank()) {
+                AsyncImage(
+                    model = backdrop,
+                    contentDescription = details.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.background,
+                            ),
+                        ),
+                    ),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .width(108.dp)
+                    .aspectRatio(2f / 3f),
+            ) {
+                if (details.posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = details.posterUrl,
+                        contentDescription = details.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = details.name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (details.year.isNotBlank()) {
+                        Text(
+                            text = details.year,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (details.rating.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = details.rating,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = details.type.replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onWatchClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(RoundedCornerShape(50))
+                            .testTag("vod_watch_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (selectedEpisode != null) {
+                                stringResource(
+                                    R.string.vod_watch_episode,
+                                    selectedEpisode.season,
+                                    selectedEpisode.episode,
+                                )
+                            } else {
+                                stringResource(R.string.vod_watch_button)
+                            },
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onToggleMyList,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(RoundedCornerShape(50))
+                            .testTag("vod_mylist_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (inMyList) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = null,
+                            tint = if (inMyList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (inMyList) R.string.vod_in_my_list else R.string.vod_add_my_list,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsBodyMetadata(
+    details: StremioMetaDetails,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (details.genres.isNotEmpty()) {
+            Text(
+                text = details.genres.joinToString(" • "),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+        if (details.description.isNotBlank()) {
+            Text(
+                text = details.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        if (details.cast.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = stringResource(R.string.vod_cast_label),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = details.cast.take(10).joinToString(", "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonAndEpisodesSection(
+    seasons: List<Int>,
+    selectedSeason: Int?,
+    episodes: List<StremioMetaVideo>,
+    selectedEpisodeId: String?,
+    onSelectSeason: (Int) -> Unit,
+    onSelectEpisode: (StremioMetaVideo) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        SeasonSelectorRow(
+            seasons = seasons,
+            selectedSeason = selectedSeason,
+            onSelectSeason = onSelectSeason,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(
+                items = episodes,
+                key = { "ep_wide_${it.id}" },
+            ) { episode ->
+                EpisodeRowCard(
+                    episode = episode,
+                    isSelected = episode.id == selectedEpisodeId,
+                    onClick = { onSelectEpisode(episode) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonSelectorRow(
+    seasons: List<Int>,
+    selectedSeason: Int?,
+    onSelectSeason: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.vod_seasons_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(seasons) { season ->
+                val isSelected = season == selectedSeason
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectSeason(season) },
+                    label = { Text(stringResource(R.string.vod_season_label, season)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .tvFocusStyle(RoundedCornerShape(12.dp))
+                        .testTag("vod_season_$season"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRowCard(
+    episode: StremioMetaVideo,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            },
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .tvFocusStyle(shape)
+            .testTag("vod_episode_${episode.season}_${episode.episode}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text(
+                    text = "E${episode.episode}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = episode.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (episode.overview.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = episode.overview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Outlined.PlayArrow,
+                contentDescription = stringResource(R.string.vod_watch_button),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StreamsPickerSheetContent(
+    isLoading: Boolean,
+    selectedEpisode: StremioMetaVideo?,
+    groups: List<AddonStreamsGroup>,
+    statuses: List<AddonStatusItem>,
+    onSelectDirectStream: (StremioStream) -> Unit,
+    onOpenExternalStream: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 720.dp)
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
+            .testTag("vod_streams_sheet"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (selectedEpisode != null) {
+                stringResource(
+                    R.string.vod_streams_title_episode,
+                    selectedEpisode.season,
+                    selectedEpisode.episode,
+                )
+            } else {
+                stringResource(R.string.vod_streams_title)
+            },
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        if (isLoading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.vod_streams_loading),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Column
+        }
+
+        if (statuses.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (status in statuses) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (status.success) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                        },
+                    ) {
+                        Text(
+                            text = if (status.success) {
+                                "${status.addonName} (${status.resultCount})"
+                            } else {
+                                status.errorMessage ?: "${status.addonName}: error"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status.success) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        val totalStreams = groups.sumOf { it.streams.size }
+        if (totalStreams == 0) {
+            Text(
+                text = stringResource(R.string.vod_streams_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+            return@Column
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(360.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (group in groups) {
+                if (group.streams.isEmpty()) continue
+                item(key = "header_${group.addonId}") {
+                    Text(
+                        text = group.addonName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                items(
+                    items = group.streams.withIndex().toList(),
+                    key = { (idx, _) -> "stream_${group.addonId}_$idx" },
+                ) { (idx, stream) ->
+                    StreamOptionRow(
+                        stream = stream,
+                        onClick = {
+                            when {
+                                stream.isDirectPlayable -> onSelectDirectStream(stream)
+                                stream.isExternalOnly -> stream.externalUrl?.let(onOpenExternalStream)
+                            }
+                        },
+                        testTag = "vod_stream_item_${group.addonId}_$idx",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StreamOptionRow(
+    stream: StremioStream,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val isEnabled = stream.isDirectPlayable || stream.isExternalOnly
+    val shape = RoundedCornerShape(14.dp)
+
+    Surface(
+        onClick = onClick,
+        enabled = isEnabled,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isEnabled) 1f else 0.52f)
+            .minimumInteractiveComponentSize()
+            .tvFocusStyle(shape)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stream.displayHeadline,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (stream.displayDetails.isNotBlank()) {
+                    Text(
+                        text = stream.displayDetails,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (stream.qualityTags.isNotEmpty() || stream.isTorrentOnly || stream.isExternalOnly) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (tag in stream.qualityTags) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (stream.isTorrentOnly) {
+                            Text(
+                                text = stringResource(R.string.vod_torrent_unsupported),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else if (stream.isExternalOnly) {
+                            Text(
+                                text = stringResource(R.string.vod_external_stream_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (stream.isDirectPlayable) {
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = stringResource(R.string.vod_watch_button),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            } else if (stream.isExternalOnly) {
+                Icon(
+                    imageVector = Icons.Outlined.OpenInNew,
+                    contentDescription = stringResource(R.string.vod_external_stream_label),
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+        }
+    }
+}

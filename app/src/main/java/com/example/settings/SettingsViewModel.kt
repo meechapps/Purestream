@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.addons.data.AddonRepository
 import com.example.guide.data.GuideRepository
 import com.example.playlists.data.PlaylistRepository
 import com.example.settings.data.AssistantSettings
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val playlistCount: Int = 0,
+    val addonCount: Int = 0,
     val playbackSettings: PlaybackSettings = PlaybackSettings(),
     val guideSettings: GuideSettings = GuideSettings(),
     val guideProgrammeCount: Int = 0,
@@ -29,21 +31,30 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     playlistRepository: PlaylistRepository,
+    addonRepository: AddonRepository,
     playbackSettingsRepository: PlaybackSettingsRepository,
     guideSettingsRepository: GuideSettingsRepository,
     guideRepository: GuideRepository,
     private val assistantSettingsRepository: AssistantSettingsRepository,
 ) : ViewModel() {
 
-    val uiState: StateFlow<SettingsUiState> = combine(
+    private val coreCountsFlow = combine(
         playlistRepository.playlistCount,
+        addonRepository.addonCount,
+        guideRepository.totalProgrammeCount,
+    ) { playlistCount, addonCount, guideProgrammeCount ->
+        Triple(playlistCount, addonCount, guideProgrammeCount)
+    }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        coreCountsFlow,
         playbackSettingsRepository.settings,
         guideSettingsRepository.settings,
-        guideRepository.totalProgrammeCount,
         assistantSettingsRepository.settings,
-    ) { playlistCount, playbackSettings, guideSettings, guideProgrammeCount, assistantSettings ->
+    ) { (playlistCount, addonCount, guideProgrammeCount), playbackSettings, guideSettings, assistantSettings ->
         SettingsUiState(
             playlistCount = playlistCount,
+            addonCount = addonCount,
             playbackSettings = playbackSettings,
             guideSettings = guideSettings,
             guideProgrammeCount = guideProgrammeCount,
@@ -64,6 +75,7 @@ class SettingsViewModel(
     companion object {
         fun provideFactory(
             playlistRepository: PlaylistRepository,
+            addonRepository: AddonRepository,
             playbackSettingsRepository: PlaybackSettingsRepository,
             guideSettingsRepository: GuideSettingsRepository,
             guideRepository: GuideRepository,
@@ -73,6 +85,7 @@ class SettingsViewModel(
                 initializer {
                     SettingsViewModel(
                         playlistRepository = playlistRepository,
+                        addonRepository = addonRepository,
                         playbackSettingsRepository = playbackSettingsRepository,
                         guideSettingsRepository = guideSettingsRepository,
                         guideRepository = guideRepository,

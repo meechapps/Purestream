@@ -26,12 +26,15 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.core.database.ChannelEntity
 import com.example.core.database.PlaylistType
-import com.example.live.data.ChannelRepository
-import com.example.settings.data.PlaybackSettings
-import com.example.settings.data.PlaybackSettingsRepository
 import com.example.guide.data.ChannelNowNext
 import com.example.guide.data.GuideRepository
+import com.example.live.data.ChannelRepository
 import com.example.settings.data.GuideSettingsRepository
+import com.example.settings.data.PlaybackSettings
+import com.example.settings.data.PlaybackSettingsRepository
+import com.example.vod.data.VodPlaybackLaunchSpec
+import com.example.vod.data.VodPlaybackSessionStore
+import com.example.vod.data.VodRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +47,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
-import java.util.Locale
+import kotlin.jvm.Volatile
 
 private const val OVERLAY_AUTO_HIDE_MS = 4500L
 private const val MAX_NETWORK_RETRIES = 3
@@ -74,6 +77,12 @@ data class TrackOption(
 )
 
 data class PlayerUiState(
+    val isVod: Boolean = false,
+    val vodTitle: String = "",
+    val vodSubtitle: String = "",
+    val isPlaying: Boolean = true,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
     val channel: ChannelEntity? = null,
     val groupKey: String = "",
     val isBuffering: Boolean = true,
@@ -88,28 +97,41 @@ data class PlayerUiState(
     val groupChannels: List<ChannelEntity> = emptyList(),
     val isLoadingChannelList: Boolean = false,
     val hasMoreGroupChannels: Boolean = false,
-    val nowNext: com.example.guide.data.ChannelNowNext? = null,
+    val nowNext: ChannelNowNext? = null,
     val currentTimeMs: Long = System.currentTimeMillis(),
 )
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel(
-    initialChannelId: Long,
+    initialChannelId: Long?,
     initialGroupKey: String,
+    initialVodSessionId: String?,
     appContext: Context,
     okHttpClient: OkHttpClient,
     private val channelRepository: ChannelRepository,
     private val playbackSettingsRepository: PlaybackSettingsRepository,
-    private val guideRepository: com.example.guide.data.GuideRepository,
-    private val guideSettingsRepository: com.example.settings.data.GuideSettingsRepository,
+    private val guideRepository: GuideRepository,
+    private val guideSettingsRepository: GuideSettingsRepository,
+    private val vodPlaybackSessionStore: VodPlaybackSessionStore? = null,
+    private val vodRepository: VodRepository? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(PlayerUiState(groupKey = initialGroupKey))
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            isVod = !initialVodSessionId.isNullOrBlank(),
+            groupKey = initialGroupKey,
+        ),
+    )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     val player: ExoPlayer
 
-    private var currentChannelId: Long = initialChannelId
+    @Volatile
+    private var activeVodHeaders: Map<String, String> = emptyMap()
+
+    private var currentChannelId: Long = initialChannelId ?: -1L
+    private var currentVodSpec: VodPlaybackLaunchSpec? = null
+    private var hasAppliedInitialVodSeek: Boolean = false
     private var currentPlaylistType: String = PlaylistType.M3U.name
     private var currentStreamUrl: String = ""
     private var hasTriedTsFallback: Boolean = false
@@ -118,6 +140,7 @@ class PlayerViewModel(
     private var retryJob: Job? = null
     private var channelObserverJob: Job? = null
     private var channelListJob: Job? = null
+    private var vodProgressJob: Job? = null
 
     init {
         val settings: PlaybackSettings = kotlinx.coroutines.runBlocking {
@@ -126,7 +149,23 @@ class PlayerViewModel(
         val userAgent = settings.customUserAgent.ifBlank {
             Util.getUserAgent(appContext, "PureStream")
         }
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+
+        val headerAwareClient = okHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val headers = activeVodHeaders
+                if (headers.isEmpty()) {
+                    chain.proceed(chain.request())
+                } else {
+                    val reqBuilder = chain.request().newBuilder()
+                    for ((k, v) in headers) {
+                        reqBuilder.header(k, v)
+                    }
+                    chain.proceed(reqBuilder.build())
+                }
+            }
+            .build()
+
+        val dataSourceFactory = OkHttpDataSource.Factory(headerAwareClient)
             .setUserAgent(userAgent)
 
         val loadControl = DefaultLoadControl.Builder()
@@ -149,6 +188,10 @@ class PlayerViewModel(
         player.playWhenReady = true
         player.addListener(
             object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    _uiState.update { it.copy(isPlaying = isPlaying) }
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     when (playbackState) {
                         Player.STATE_BUFFERING -> {
@@ -156,17 +199,34 @@ class PlayerViewModel(
                         }
                         Player.STATE_READY -> {
                             autoRetryCount = 0
+                            val vodSpec = currentVodSpec
+                            if (vodSpec != null && !hasAppliedInitialVodSeek && vodSpec.resumePositionMs > 2_000L) {
+                                hasAppliedInitialVodSeek = true
+                                player.seekTo(vodSpec.resumePositionMs)
+                            }
                             _uiState.update {
                                 it.copy(
                                     isBuffering = false,
                                     statusNotice = null,
                                     errorMessage = null,
+                                    durationMs = player.duration.coerceAtLeast(0L),
+                                    positionMs = player.currentPosition.coerceAtLeast(0L),
                                 )
                             }
                         }
                         Player.STATE_ENDED -> {
-                            // Live streams shouldn't end; attempt soft recovery if they drop cleanly
-                            scheduleNetworkRecovery("Stream ended unexpectedly. Reconnecting…")
+                            if (_uiState.value.isVod) {
+                                _uiState.update {
+                                    it.copy(
+                                        isBuffering = false,
+                                        isPlaying = false,
+                                        isOverlayVisible = true,
+                                    )
+                                }
+                                persistCurrentVodProgress()
+                            } else {
+                                scheduleNetworkRecovery("Stream ended unexpectedly. Reconnecting…")
+                            }
                         }
                         Player.STATE_IDLE -> Unit
                     }
@@ -182,7 +242,11 @@ class PlayerViewModel(
             },
         )
 
-        loadChannel(initialChannelId)
+        if (!initialVodSessionId.isNullOrBlank()) {
+            loadVodSession(initialVodSessionId)
+        } else if (initialChannelId != null) {
+            loadChannel(initialChannelId)
+        }
 
         viewModelScope.launch {
             _uiState
@@ -190,26 +254,63 @@ class PlayerViewModel(
                 .distinctUntilChanged()
                 .collectLatest { channel ->
                     while (isActive) {
-                        val nowMs = System.currentTimeMillis()
-                        val shift = guideSettingsRepository.getSettings().timeShiftHours
-                        val nowNext = if (channel != null) {
-                            guideRepository.getNowNextForChannel(
+                        if (channel != null && !_uiState.value.isVod) {
+                            val nowMs = System.currentTimeMillis()
+                            val shift = guideSettingsRepository.getSettings().timeShiftHours
+                            val nowNext = guideRepository.getNowNextForChannel(
                                 channel = channel,
                                 nowMs = nowMs,
                                 timeShiftHours = shift,
                             )
-                        } else {
-                            null
+                            _uiState.update { it.copy(nowNext = nowNext, currentTimeMs = nowMs) }
                         }
-                        _uiState.update { it.copy(nowNext = nowNext, currentTimeMs = nowMs) }
                         delay(30_000L)
                     }
                 }
         }
     }
 
+    fun loadVodSession(sessionId: String) {
+        retryJob?.cancel()
+        channelObserverJob?.cancel()
+        val spec = vodPlaybackSessionStore?.getSession(sessionId)
+        if (spec == null) {
+            _uiState.update {
+                it.copy(
+                    isVod = true,
+                    isBuffering = false,
+                    errorMessage = "Playback session expired. Go back and select a stream again.",
+                )
+            }
+            return
+        }
+
+        currentVodSpec = spec
+        hasAppliedInitialVodSeek = false
+        currentStreamUrl = spec.streamUrl
+        activeVodHeaders = spec.requestHeaders
+        _uiState.update {
+            it.copy(
+                isVod = true,
+                vodTitle = spec.title,
+                vodSubtitle = spec.subtitle,
+                channel = null,
+                nowNext = null,
+                positionMs = spec.resumePositionMs,
+                isBuffering = true,
+                errorMessage = null,
+            )
+        }
+        startVodStream(spec)
+        startVodProgressTicker()
+        showOverlayTemporarily()
+    }
+
     fun loadChannel(channelId: Long) {
         retryJob?.cancel()
+        vodProgressJob?.cancel()
+        currentVodSpec = null
+        activeVodHeaders = emptyMap()
         currentChannelId = channelId
         hasTriedTsFallback = false
         autoRetryCount = 0
@@ -222,11 +323,18 @@ class PlayerViewModel(
                         _uiState.value.channel?.id != info.channel.id
                     currentPlaylistType = info.playlistType
                     currentStreamUrl = info.channel.streamUrl
-                    _uiState.update { it.copy(channel = info.channel) }
+                    _uiState.update {
+                        it.copy(
+                            isVod = false,
+                            vodTitle = "",
+                            vodSubtitle = "",
+                            channel = info.channel,
+                        )
+                    }
 
                     if (isNewStream) {
                         channelRepository.recordWatched(channelId)
-                        startStream(url = info.channel.streamUrl, forceTsMime = false)
+                        startLiveStream(url = info.channel.streamUrl, forceTsMime = false)
                         showOverlayTemporarily()
                     }
                 } else {
@@ -241,19 +349,42 @@ class PlayerViewModel(
         }
     }
 
-    fun retryCurrentChannel() {
+    fun retryCurrentStream() {
         retryJob?.cancel()
         hasTriedTsFallback = false
         autoRetryCount = 0
+        val vodSpec = currentVodSpec
+        if (vodSpec != null) {
+            startVodStream(vodSpec)
+            return
+        }
         val url = currentStreamUrl
         if (url.isNotBlank()) {
-            startStream(url = url, forceTsMime = false)
-        } else {
+            startLiveStream(url = url, forceTsMime = false)
+        } else if (currentChannelId > 0L) {
             loadChannel(currentChannelId)
         }
     }
 
+    fun togglePlayPause() {
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+        }
+        showOverlayTemporarily()
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (!_uiState.value.isVod) return
+        val clamped = positionMs.coerceAtLeast(0L)
+        player.seekTo(clamped)
+        _uiState.update { it.copy(positionMs = clamped) }
+        showOverlayTemporarily()
+    }
+
     fun zapChannel(next: Boolean) {
+        if (_uiState.value.isVod) return
         val groupKey = _uiState.value.groupKey
         viewModelScope.launch {
             val targetId = channelRepository.getAdjacentChannelId(
@@ -270,6 +401,7 @@ class PlayerViewModel(
     }
 
     fun toggleFavorite() {
+        if (_uiState.value.isVod) return
         viewModelScope.launch {
             channelRepository.toggleFavorite(currentChannelId)
             resetAutoHideTimer()
@@ -368,7 +500,46 @@ class PlayerViewModel(
     }
 
     fun onHostStopped() {
+        persistCurrentVodProgress()
         player.playWhenReady = false
+    }
+
+    private fun startVodProgressTicker() {
+        vodProgressJob?.cancel()
+        vodProgressJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val dur = player.duration.coerceAtLeast(0L)
+                _uiState.update {
+                    it.copy(
+                        positionMs = pos,
+                        durationMs = dur,
+                        isPlaying = player.isPlaying,
+                    )
+                }
+                tick++
+                if (tick % 5 == 0) {
+                    persistCurrentVodProgress()
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun persistCurrentVodProgress() {
+        val spec = currentVodSpec ?: return
+        val repo = vodRepository ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.coerceAtLeast(0L)
+        if (pos <= 0L) return
+        viewModelScope.launch {
+            repo.savePlaybackProgress(
+                spec = spec,
+                positionMs = pos,
+                durationMs = dur,
+            )
+        }
     }
 
     private fun loadInitialGroupChannels() {
@@ -392,7 +563,50 @@ class PlayerViewModel(
         }
     }
 
-    private fun startStream(url: String, forceTsMime: Boolean) {
+    private fun startVodStream(spec: VodPlaybackLaunchSpec) {
+        val subtitleConfigs = spec.subtitles.mapNotNull { sub ->
+            val url = sub.url.trim()
+            if (url.isEmpty()) return@mapNotNull null
+            val cleanSubPath = url.substringBefore('?')
+            val mimeType = when {
+                cleanSubPath.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                cleanSubPath.endsWith(".ass", ignoreCase = true) ||
+                    cleanSubPath.endsWith(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                cleanSubPath.endsWith(".ttml", ignoreCase = true) ||
+                    cleanSubPath.endsWith(".dfxp", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
+                else -> MimeTypes.TEXT_VTT
+            }
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
+                .setMimeType(mimeType)
+                .setLanguage(sub.lang.ifBlank { null })
+                .setLabel(sub.label.ifBlank { sub.lang }.ifBlank { "Subtitles" })
+                .build()
+        }
+
+        val cleanPath = spec.streamUrl.substringBefore('?')
+        val builder = MediaItem.Builder()
+            .setUri(Uri.parse(spec.streamUrl))
+            .setSubtitleConfigurations(subtitleConfigs)
+
+        if (cleanPath.endsWith(".m3u8", ignoreCase = true)) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (cleanPath.endsWith(".mpd", ignoreCase = true)) {
+            builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+
+        _uiState.update {
+            it.copy(
+                isBuffering = true,
+                errorMessage = null,
+                statusNotice = null,
+            )
+        }
+        player.setMediaItem(builder.build())
+        player.prepare()
+        player.play()
+    }
+
+    private fun startLiveStream(url: String, forceTsMime: Boolean) {
         val cleanPath = url.substringBefore('?')
         val builder = MediaItem.Builder().setUri(Uri.parse(url))
         when {
@@ -417,13 +631,13 @@ class PlayerViewModel(
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
-        val isXtream = currentPlaylistType == PlaylistType.XTREAM.name
-        val tsCandidate = buildXtreamTsFallbackUrl(currentStreamUrl)
+        val isXtream = !_uiState.value.isVod && currentPlaylistType == PlaylistType.XTREAM.name
+        val tsCandidate = if (!_uiState.value.isVod) buildXtreamTsFallbackUrl(currentStreamUrl) else null
 
         if (isXtream && !hasTriedTsFallback && tsCandidate != null) {
             hasTriedTsFallback = true
             autoRetryCount = 0
-            startStream(url = tsCandidate, forceTsMime = true)
+            startLiveStream(url = tsCandidate, forceTsMime = true)
             return
         }
 
@@ -518,7 +732,7 @@ class PlayerViewModel(
                 when (group.type) {
                     C.TRACK_TYPE_AUDIO -> {
                         val langName = format.language?.let {
-                            Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
+                            java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
                         }
                         val baseLabel = format.label?.takeIf { it.isNotBlank() }
                             ?: langName
@@ -548,7 +762,7 @@ class PlayerViewModel(
                     }
                     C.TRACK_TYPE_TEXT -> {
                         val langName = format.language?.let {
-                            Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
+                            java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
                         }
                         val fullLabel = format.label?.takeIf { it.isNotBlank() }
                             ?: langName
@@ -594,36 +808,44 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        persistCurrentVodProgress()
         autoHideJob?.cancel()
         retryJob?.cancel()
         channelObserverJob?.cancel()
         channelListJob?.cancel()
+        vodProgressJob?.cancel()
         player.release()
         super.onCleared()
     }
 
     companion object {
         fun provideFactory(
-            channelId: Long,
-            groupKey: String,
+            channelId: Long? = null,
+            groupKey: String = "",
+            vodSessionId: String? = null,
             appContext: Context,
             okHttpClient: OkHttpClient,
             channelRepository: ChannelRepository,
             playbackSettingsRepository: PlaybackSettingsRepository,
-            guideRepository: com.example.guide.data.GuideRepository,
-            guideSettingsRepository: com.example.settings.data.GuideSettingsRepository,
+            guideRepository: GuideRepository,
+            guideSettingsRepository: GuideSettingsRepository,
+            vodPlaybackSessionStore: VodPlaybackSessionStore? = null,
+            vodRepository: VodRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
                     PlayerViewModel(
                         initialChannelId = channelId,
                         initialGroupKey = groupKey,
+                        initialVodSessionId = vodSessionId,
                         appContext = appContext.applicationContext,
                         okHttpClient = okHttpClient,
                         channelRepository = channelRepository,
                         playbackSettingsRepository = playbackSettingsRepository,
                         guideRepository = guideRepository,
                         guideSettingsRepository = guideSettingsRepository,
+                        vodPlaybackSessionStore = vodPlaybackSessionStore,
+                        vodRepository = vodRepository,
                     )
                 }
             }

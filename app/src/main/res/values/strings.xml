@@ -10,9 +10,39 @@
     <!-- Neutral Player Badge -->
     <string name="neutral_player_badge">Neutral Media Player • No Built-in Content</string>
 
-    <!-- Movies & Series Placeholder (Stage 5) -->
+    <!-- Movies & Series (Stage 5) -->
     <string name="vod_empty_title">Movies &amp; Series</string>
-    <string name="vod_empty_subtitle">No addons connected yet. You will be able to add your own Stremio-compatible addon URLs here in a later stage.</string>
+    <string name="vod_empty_subtitle">Add Stremio-compatible addons in Settings &gt; Addons to browse catalogs and stream.</string>
+    <string name="vod_seeding_cinemeta">Setting up built-in Cinemeta catalog addon…</string>
+    <string name="vod_go_to_addons">Open Settings &gt; Addons</string>
+    <string name="vod_search_hint">Search movies &amp; series…</string>
+    <string name="vod_search_action">Search</string>
+    <string name="vod_tab_home">Home</string>
+    <string name="vod_tab_discover">Discover</string>
+    <string name="vod_tab_search">Results</string>
+    <string name="vod_refresh">Refresh catalogs</string>
+    <string name="vod_continue_watching">Continue watching</string>
+    <string name="vod_my_list">My list</string>
+    <string name="vod_no_enabled_addons">All addons are currently disabled. Enable an addon to load catalogs.</string>
+    <string name="vod_filter_all_types">All types</string>
+    <string name="vod_filter_all_genres">All genres</string>
+    <string name="vod_load_more">Load more</string>
+    <string name="vod_search_empty">No matching titles found across your enabled catalogs.</string>
+    <string name="vod_remove_continue">Remove from Continue watching</string>
+    <string name="vod_details_unavailable">Details unavailable for this title.</string>
+    <string name="vod_watch_button">Watch</string>
+    <string name="vod_watch_episode">Watch S%1$d E%2$d</string>
+    <string name="vod_add_my_list">My list</string>
+    <string name="vod_in_my_list">In My list</string>
+    <string name="vod_cast_label">Cast</string>
+    <string name="vod_seasons_title">Episodes</string>
+    <string name="vod_season_label">Season %1$d</string>
+    <string name="vod_streams_title">Available Streams</string>
+    <string name="vod_streams_title_episode">Streams • S%1$d E%2$d</string>
+    <string name="vod_streams_loading">Asking enabled addons for streams…</string>
+    <string name="vod_streams_empty">No streams found. Cinemeta provides catalogs and details only—add a stream-providing addon in Settings &gt; Addons to play streams.</string>
+    <string name="vod_torrent_unsupported">Torrent streams are not supported</string>
+    <string name="vod_external_stream_label">External link</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -20,6 +50,10 @@
     <string name="settings_playlists_empty">No playlists added yet</string>
     <string name="settings_playlists_count_one">1 playlist configured</string>
     <string name="settings_playlists_count_many">%1$d playlists configured</string>
+    <string name="settings_addons_title">Addons</string>
+    <string name="settings_addons_empty">No Stremio addons added yet</string>
+    <string name="settings_addons_count_one">1 addon configured</string>
+    <string name="settings_addons_count_many">%1$d addons configured</string>
     <string name="settings_playback_title">Playback</string>
     <string name="settings_playback_default_ua">Standard User-Agent</string>
     <string name="settings_playback_summary">Buffer: %1$s • %2$s</string>
@@ -27,7 +61,26 @@
     <string name="settings_guide_summary">Shift: %1$s • %2$s</string>
     <string name="settings_guide_programs_count">%1$d programmes</string>
     <string name="settings_about_title">About PureStream</string>
-    <string name="settings_about_subtitle">Neutral IPTV &amp; media player. Add your own M3U or Xtream Codes playlists in Playlists above.</string>
+    <string name="settings_about_subtitle">Neutral IPTV &amp; media player. Add your own playlists and Stremio addons in Settings above.</string>
+
+    <!-- Settings > Addons -->
+    <string name="addons_title">Addons</string>
+    <string name="addons_add_button">Add addon</string>
+    <string name="addons_empty_title">No Addons Yet</string>
+    <string name="addons_empty_subtitle">Add a Stremio-compatible manifest.json or stremio:// link. PureStream displays only the domain name and never logs or shares your private addon URL.</string>
+    <string name="addons_add_dialog_title">Add Stremio Addon</string>
+    <string name="addons_add_dialog_subtitle">Paste an https://.../manifest.json or stremio:// link.</string>
+    <string name="addons_url_label">Addon URL</string>
+    <string name="addons_url_placeholder">https://example.com/manifest.json</string>
+    <string name="addons_validating_manifest">Validating manifest…</string>
+    <string name="addons_delete_title">Remove Addon?</string>
+    <string name="addons_delete_message">Remove "%1$s" (%2$s) from this device?</string>
+    <string name="addons_move_up">Move up</string>
+    <string name="addons_move_down">Move down</string>
+    <string name="addons_cap_catalogs">Catalogs (%1$d)</string>
+    <string name="addons_cap_meta">Meta</string>
+    <string name="addons_cap_streams">Streams</string>
+    <string name="addons_cap_subtitles">Subtitles</string>
 
     <!-- Playback Settings Screen -->
     <string name="playback_settings_title">Playback</string>
@@ -144,6 +197,8 @@
     <string name="player_reconnecting">Connection interrupted. Reconnecting…</string>
     <string name="player_trying_ts_fallback">Switching to MPEG-TS stream…</string>
     <string name="player_retry">Retry</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
     <string name="player_zap_hint">Swipe or press Up/Down to switch channels</string>
 
     <!-- Common Actions -->

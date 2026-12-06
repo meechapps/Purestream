@@ -1,5 +1,7 @@
 package com.example.assistant
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * Central registry for Gemini function-calling tools exposed across feature repositories.
  *
@@ -35,6 +37,14 @@ class ToolRegistry {
     suspend fun execute(name: String, arguments: ToolArguments): ToolResult {
         val tool = tools[name]
             ?: return ToolResult.Error("Unknown tool: $name")
-        return tool.handler(arguments)
+        return try {
+            tool.handler(arguments)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val safeMsg = t.message?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Tool '$name' failed unexpectedly."
+            ToolResult.Error(safeMsg)
+        }
     }
 }

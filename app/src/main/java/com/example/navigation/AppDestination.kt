@@ -20,14 +20,26 @@ const val ROUTE_GUIDE = "guide"
 const val ROUTE_VOD = "vod"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PLAYLISTS = "playlists"
+const val ROUTE_ADDONS_SETTINGS = "addons_settings"
 const val ROUTE_PLAYBACK_SETTINGS = "playback_settings"
 const val ROUTE_GUIDE_SETTINGS = "guide_settings"
+const val ROUTE_VOD_DETAILS = "vod_details/{type}/{metaId}"
+const val ROUTE_VOD_PLAYER = "vod_player/{sessionId}"
 const val ROUTE_PLAYER = "player/{channelId}?groupKey={groupKey}"
 
 fun playerRoute(
     channelId: Long,
     groupKey: String = ALL_CHANNELS_GROUP_KEY,
 ): String = "player/$channelId?groupKey=${Uri.encode(groupKey)}"
+
+fun vodDetailsRoute(
+    type: String,
+    metaId: String,
+): String = "vod_details/${Uri.encode(type)}/${Uri.encode(metaId)}"
+
+fun vodPlayerRoute(
+    sessionId: String,
+): String = "vod_player/${Uri.encode(sessionId)}"
 
 enum class TopLevelDestination(
     val route: String,

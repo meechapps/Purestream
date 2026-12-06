@@ -1,0 +1,242 @@
+package com.example.vod
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.addons.data.AddonStatusItem
+import com.example.addons.data.StremioMetaDetails
+import com.example.addons.data.StremioMetaVideo
+import com.example.addons.data.StremioStream
+import com.example.addons.data.StremioSubtitleTrack
+import com.example.vod.data.AddonStreamsGroup
+import com.example.vod.data.VodRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class VodDetailsUiState(
+    val isLoadingDetails: Boolean = true,
+    val details: StremioMetaDetails? = null,
+    val inMyList: Boolean = false,
+    val resumePositionMs: Long = 0L,
+    val resumeDurationMs: Long = 0L,
+    val resumeEpisodeId: String = "",
+    val seasons: List<Int> = emptyList(),
+    val selectedSeason: Int? = null,
+    val seasonEpisodes: List<StremioMetaVideo> = emptyList(),
+    val selectedEpisode: StremioMetaVideo? = null,
+    val isStreamSheetOpen: Boolean = false,
+    val isLoadingStreams: Boolean = false,
+    val streamGroups: List<AddonStreamsGroup> = emptyList(),
+    val streamStatuses: List<AddonStatusItem> = emptyList(),
+    val addonSubtitles: List<StremioSubtitleTrack> = emptyList(),
+)
+
+class VodDetailsViewModel(
+    private val type: String,
+    private val metaId: String,
+    private val vodRepository: VodRepository,
+) : ViewModel() {
+
+    private val localState = MutableStateFlow(LocalDetailsState())
+    private var streamsJob: Job? = null
+
+    val uiState: StateFlow<VodDetailsUiState> = combine(
+        localState,
+        vodRepository.observeLibraryEntry(type = type, metaId = metaId),
+    ) { local, libraryEntry ->
+        val details = local.details
+        val allVideos = details?.videos.orEmpty()
+        val seasons = allVideos.map { it.season }.distinct().sorted()
+        val chosenSeason = local.selectedSeason ?: libraryEntry?.lastSeason ?: seasons.firstOrNull()
+        val episodes = if (chosenSeason != null) {
+            allVideos.filter { it.season == chosenSeason }
+        } else {
+            emptyList()
+        }
+        val chosenEpisode = episodes.firstOrNull { it.id == local.selectedEpisodeId }
+            ?: episodes.firstOrNull { it.id == libraryEntry?.lastEpisodeId }
+            ?: episodes.firstOrNull()
+
+        VodDetailsUiState(
+            isLoadingDetails = local.isLoadingDetails,
+            details = details,
+            inMyList = libraryEntry?.inMyList == true,
+            resumePositionMs = libraryEntry?.positionMs ?: 0L,
+            resumeDurationMs = libraryEntry?.durationMs ?: 0L,
+            resumeEpisodeId = libraryEntry?.lastEpisodeId.orEmpty(),
+            seasons = seasons,
+            selectedSeason = chosenSeason,
+            seasonEpisodes = episodes,
+            selectedEpisode = chosenEpisode,
+            isStreamSheetOpen = local.isStreamSheetOpen,
+            isLoadingStreams = local.isLoadingStreams,
+            streamGroups = local.streamGroups,
+            streamStatuses = local.streamStatuses,
+            addonSubtitles = local.addonSubtitles,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = VodDetailsUiState(),
+    )
+
+    init {
+        loadDetails()
+    }
+
+    fun loadDetails() {
+        localState.update { it.copy(isLoadingDetails = true) }
+        viewModelScope.launch {
+            val details = vodRepository.getMetaDetails(type = type, metaId = metaId)
+            localState.update {
+                it.copy(
+                    isLoadingDetails = false,
+                    details = details,
+                )
+            }
+        }
+    }
+
+    fun selectSeason(season: Int) {
+        localState.update {
+            it.copy(
+                selectedSeason = season,
+                selectedEpisodeId = null,
+            )
+        }
+    }
+
+    fun selectEpisode(episode: StremioMetaVideo) {
+        localState.update {
+            it.copy(
+                selectedSeason = episode.season,
+                selectedEpisodeId = episode.id,
+            )
+        }
+    }
+
+    fun toggleMyList() {
+        val currentDetails = uiState.value.details ?: return
+        viewModelScope.launch {
+            vodRepository.toggleMyList(currentDetails)
+        }
+    }
+
+    fun openStreamsForCurrentSelection() {
+        val state = uiState.value
+        val details = state.details ?: return
+        val selectedEpisode = state.selectedEpisode
+        val targetId = selectedEpisode?.id ?: details.id
+        openStreamsForTarget(targetId = targetId, metaType = details.type)
+    }
+
+    fun openStreamsForEpisode(episode: StremioMetaVideo) {
+        selectEpisode(episode)
+        val details = uiState.value.details ?: return
+        openStreamsForTarget(targetId = episode.id, metaType = details.type)
+    }
+
+    fun dismissStreamSheet() {
+        streamsJob?.cancel()
+        localState.update {
+            it.copy(
+                isStreamSheetOpen = false,
+                isLoadingStreams = false,
+            )
+        }
+    }
+
+    fun launchDirectStream(
+        stream: StremioStream,
+        onSessionCreated: (sessionId: String) -> Unit,
+    ) {
+        val state = uiState.value
+        val details = state.details ?: return
+        if (!stream.isDirectPlayable) return
+
+        val selectedEpisode = state.selectedEpisode
+        val targetEpisodeId = selectedEpisode?.id ?: details.id
+        val resumeMs = if (state.resumeEpisodeId.isBlank() || state.resumeEpisodeId == targetEpisodeId) {
+            state.resumePositionMs
+        } else {
+            0L
+        }
+
+        viewModelScope.launch {
+            val spec = vodRepository.createPlaybackSession(
+                details = details,
+                stream = stream,
+                selectedVideo = selectedEpisode,
+                addonSubtitles = state.addonSubtitles,
+                resumePositionMs = resumeMs,
+            )
+            dismissStreamSheet()
+            onSessionCreated(spec.sessionId)
+        }
+    }
+
+    private fun openStreamsForTarget(targetId: String, metaType: String) {
+        streamsJob?.cancel()
+        localState.update {
+            it.copy(
+                isStreamSheetOpen = true,
+                isLoadingStreams = true,
+                streamGroups = emptyList(),
+                streamStatuses = emptyList(),
+                addonSubtitles = emptyList(),
+            )
+        }
+        streamsJob = viewModelScope.launch {
+            val result = vodRepository.loadStreamsAndSubtitles(
+                type = metaType,
+                targetId = targetId,
+            )
+            localState.update {
+                it.copy(
+                    isLoadingStreams = false,
+                    streamGroups = result.groups,
+                    streamStatuses = result.statuses,
+                    addonSubtitles = result.addonSubtitles,
+                )
+            }
+        }
+    }
+
+    private data class LocalDetailsState(
+        val isLoadingDetails: Boolean = true,
+        val details: StremioMetaDetails? = null,
+        val selectedSeason: Int? = null,
+        val selectedEpisodeId: String? = null,
+        val isStreamSheetOpen: Boolean = false,
+        val isLoadingStreams: Boolean = false,
+        val streamGroups: List<AddonStreamsGroup> = emptyList(),
+        val streamStatuses: List<AddonStatusItem> = emptyList(),
+        val addonSubtitles: List<StremioSubtitleTrack> = emptyList(),
+    )
+
+    companion object {
+        fun provideFactory(
+            type: String,
+            metaId: String,
+            vodRepository: VodRepository,
+        ): ViewModelProvider.Factory {
+            return viewModelFactory {
+                initializer {
+                    VodDetailsViewModel(
+                        type = type,
+                        metaId = metaId,
+                        vodRepository = vodRepository,
+                    )
+                }
+            }
+        }
+    }
+}

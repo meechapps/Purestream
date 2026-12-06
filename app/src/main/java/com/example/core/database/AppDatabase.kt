@@ -13,14 +13,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChannelEntity::class,
         GuideChannelEntity::class,
         ProgrammeEntity::class,
+        AddonEntity::class,
+        VodLibraryEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun channelDao(): ChannelDao
     abstract fun guideDao(): GuideDao
+    abstract fun addonDao(): AddonDao
+    abstract fun vodLibraryDao(): VodLibraryDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -91,13 +95,62 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stremio_addons (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        manifestUrl TEXT NOT NULL,
+                        domain TEXT NOT NULL,
+                        manifestId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        version TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        manifestJson TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        addedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_stremio_addons_manifestUrl ON stremio_addons(manifestUrl)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stremio_addons_sortOrder ON stremio_addons(sortOrder)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vod_library (
+                        metaKey TEXT PRIMARY KEY NOT NULL,
+                        metaId TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        posterUrl TEXT NOT NULL DEFAULT '',
+                        year TEXT NOT NULL DEFAULT '',
+                        inMyList INTEGER NOT NULL DEFAULT 0,
+                        myListAddedAt INTEGER NOT NULL DEFAULT 0,
+                        lastEpisodeId TEXT NOT NULL DEFAULT '',
+                        lastEpisodeTitle TEXT NOT NULL DEFAULT '',
+                        lastSeason INTEGER,
+                        lastEpisodeNumber INTEGER,
+                        lastStreamName TEXT NOT NULL DEFAULT '',
+                        positionMs INTEGER NOT NULL DEFAULT 0,
+                        durationMs INTEGER NOT NULL DEFAULT 0,
+                        lastWatchedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vod_library_inMyList_myListAddedAt ON vod_library(inMyList, myListAddedAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vod_library_lastWatchedAt ON vod_library(lastWatchedAt)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "purestream.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }

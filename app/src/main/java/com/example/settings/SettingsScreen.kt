@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import com.example.ui.theme.tvFocusStyle
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateToPlaylists: () -> Unit,
+    onNavigateToAddons: () -> Unit,
     onNavigateToPlaybackSettings: () -> Unit,
     onNavigateToGuideSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -106,6 +108,57 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = playlistSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
+            val addonsSubtitle = when (uiState.addonCount) {
+                0 -> stringResource(R.string.settings_addons_empty)
+                1 -> stringResource(R.string.settings_addons_count_one)
+                else -> stringResource(R.string.settings_addons_count_many, uiState.addonCount)
+            }
+
+            Surface(
+                onClick = onNavigateToAddons,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape)
+                    .testTag("settings_addons_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Extension,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_addons_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = addonsSubtitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

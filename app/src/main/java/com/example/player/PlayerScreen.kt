@@ -36,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -49,6 +51,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -176,15 +180,23 @@ fun PlayerScreen(
                         true
                     }
                     Key.ChannelUp -> {
-                        viewModel.zapChannel(next = true)
-                        true
+                        if (!uiState.isVod) {
+                            viewModel.zapChannel(next = true)
+                            true
+                        } else {
+                            false
+                        }
                     }
                     Key.ChannelDown -> {
-                        viewModel.zapChannel(next = false)
-                        true
+                        if (!uiState.isVod) {
+                            viewModel.zapChannel(next = false)
+                            true
+                        } else {
+                            false
+                        }
                     }
                     Key.DirectionUp -> {
-                        if (!uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
+                        if (!uiState.isVod && !uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
                             viewModel.zapChannel(next = true)
                             true
                         } else {
@@ -193,8 +205,17 @@ fun PlayerScreen(
                         }
                     }
                     Key.DirectionDown -> {
-                        if (!uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
+                        if (!uiState.isVod && !uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
                             viewModel.zapChannel(next = false)
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
+                    Key.Spacebar, Key.MediaPlayPause -> {
+                        if (uiState.isVod) {
+                            viewModel.togglePlayPause()
                             true
                         } else {
                             viewModel.showOverlayTemporarily()
@@ -217,7 +238,7 @@ fun PlayerScreen(
                     onTap = { viewModel.toggleOverlay() },
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(uiState.isVod) {
                 var cumulativeDrag = 0f
                 var zappedThisGesture = false
                 detectVerticalDragGestures(
@@ -226,7 +247,7 @@ fun PlayerScreen(
                         zappedThisGesture = false
                     },
                     onVerticalDrag = { _, dragAmount ->
-                        if (zappedThisGesture) return@detectVerticalDragGestures
+                        if (uiState.isVod || zappedThisGesture) return@detectVerticalDragGestures
                         cumulativeDrag += dragAmount
                         if (cumulativeDrag <= -110f) {
                             zappedThisGesture = true
@@ -332,7 +353,7 @@ fun PlayerScreen(
                             Text(stringResource(R.string.action_back))
                         }
                         Button(
-                            onClick = viewModel::retryCurrentChannel,
+                            onClick = viewModel::retryCurrentStream,
                             modifier = Modifier
                                 .tvFocusStyle(RoundedCornerShape(50))
                                 .testTag("player_retry_button"),
@@ -362,6 +383,8 @@ fun PlayerScreen(
                 initialFocusRequester = overlayInitialFocusRequester,
                 onBackClick = onNavigateBack,
                 onToggleFavorite = viewModel::toggleFavorite,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSeekTo = viewModel::seekTo,
                 onOpenChannelList = { viewModel.openDialog(PlayerDialogType.CHANNEL_LIST) },
                 onOpenAudioPicker = { viewModel.openDialog(PlayerDialogType.AUDIO_TRACKS) },
                 onOpenSubtitlePicker = { viewModel.openDialog(PlayerDialogType.SUBTITLE_TRACKS) },
@@ -421,6 +444,8 @@ private fun PlayerControlsOverlay(
     initialFocusRequester: FocusRequester,
     onBackClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
     onOpenChannelList: () -> Unit,
     onOpenAudioPicker: () -> Unit,
     onOpenSubtitlePicker: () -> Unit,
@@ -430,7 +455,7 @@ private fun PlayerControlsOverlay(
     val isFavorite = channel?.isFavorite == true
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Top scrim + channel header (subtle purple gradient)
+        // Top scrim + channel/VOD header (subtle purple gradient)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -459,26 +484,32 @@ private fun PlayerControlsOverlay(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                ChannelLogo(
-                    logoUrl = channel?.logoUrl.orEmpty(),
-                    channelName = channel?.name.orEmpty(),
-                    modifier = Modifier.size(44.dp),
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
+                if (!uiState.isVod) {
+                    ChannelLogo(
+                        logoUrl = channel?.logoUrl.orEmpty(),
+                        channelName = channel?.name.orEmpty(),
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = channel?.name.orEmpty(),
+                        text = if (uiState.isVod) uiState.vodTitle else channel?.name.orEmpty(),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("player_channel_name"),
                     )
-                    if (!channel?.groupTitle.isNullOrBlank()) {
+                    val subtitleText = if (uiState.isVod) {
+                        uiState.vodSubtitle
+                    } else {
+                        channel?.groupTitle.orEmpty()
+                    }
+                    if (subtitleText.isNotBlank()) {
                         Text(
-                            text = channel?.groupTitle.orEmpty(),
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
@@ -487,32 +518,34 @@ private fun PlayerControlsOverlay(
                     }
                 }
 
-                IconButton(
-                    onClick = onToggleFavorite,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .tvFocusStyle(shape = CircleShape)
-                        .testTag("player_favorite_button"),
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) {
-                            Icons.Filled.Favorite
-                        } else {
-                            Icons.Outlined.FavoriteBorder
-                        },
-                        contentDescription = stringResource(
-                            if (isFavorite) {
-                                R.string.live_remove_favorite
+                if (!uiState.isVod) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(shape = CircleShape)
+                            .testTag("player_favorite_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) {
+                                Icons.Filled.Favorite
                             } else {
-                                R.string.live_add_favorite
+                                Icons.Outlined.FavoriteBorder
                             },
-                        ),
-                        tint = if (isFavorite) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
+                            contentDescription = stringResource(
+                                if (isFavorite) {
+                                    R.string.live_remove_favorite
+                                } else {
+                                    R.string.live_add_favorite
+                                },
+                            ),
+                            tint = if (isFavorite) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -527,68 +560,106 @@ private fun PlayerControlsOverlay(
                 .padding(horizontal = 16.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val now = uiState.nowNext?.now
-            val next = uiState.nowNext?.next
-            if (now != null || next != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = PureStreamThemeTokens.colors.playerChipBackground,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+            if (uiState.isVod && uiState.durationMs > 0L) {
+                Column(
                     modifier = Modifier
-                        .padding(bottom = 12.dp)
-                        .widthIn(max = 540.dp)
-                        .testTag("player_now_next_card"),
+                        .fillMaxWidth()
+                        .widthIn(max = 620.dp)
+                        .padding(bottom = 10.dp),
                 ) {
-                    Column(
+                    Slider(
+                        value = uiState.positionMs.coerceIn(0L, uiState.durationMs).toFloat(),
+                        onValueChange = { newPos -> onSeekTo(newPos.toLong()) },
+                        valueRange = 0f..uiState.durationMs.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .testTag("player_seek_slider"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        if (now != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.live_now_prefix, now.title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                val timeText = remember(now.startTimeMs, now.endTimeMs) {
-                                    val df = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-                                    "${df.format(java.util.Date(now.startTimeMs))} - ${df.format(java.util.Date(now.endTimeMs))}"
+                        Text(
+                            text = formatDurationMs(uiState.positionMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = formatDurationMs(uiState.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (!uiState.isVod) {
+                val now = uiState.nowNext?.now
+                val next = uiState.nowNext?.next
+                if (now != null || next != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PureStreamThemeTokens.colors.playerChipBackground,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .padding(bottom = 12.dp)
+                            .widthIn(max = 540.dp)
+                            .testTag("player_now_next_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            if (now != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.live_now_prefix, now.title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    val timeText = remember(now.startTimeMs, now.endTimeMs) {
+                                        val df = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                                        "${df.format(java.util.Date(now.startTimeMs))} - ${df.format(java.util.Date(now.endTimeMs))}"
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = timeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = timeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { now.progressFraction(uiState.currentTimeMs) },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(50)),
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { now.progressFraction(uiState.currentTimeMs) },
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(50)),
-                            )
-                        }
-                        if (next != null) {
-                            if (now != null) Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.live_next_prefix, next.title),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (next != null) {
+                                if (now != null) Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.live_next_prefix, next.title),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -599,14 +670,27 @@ private fun PlayerControlsOverlay(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                OverlayActionButton(
-                    icon = Icons.AutoMirrored.Outlined.List,
-                    label = stringResource(R.string.player_channel_list),
-                    onClick = onOpenChannelList,
-                    modifier = Modifier
-                        .focusRequester(initialFocusRequester)
-                        .testTag("player_channels_button"),
-                )
+                if (uiState.isVod) {
+                    OverlayActionButton(
+                        icon = if (uiState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        label = stringResource(
+                            if (uiState.isPlaying) R.string.player_pause else R.string.player_play,
+                        ),
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .focusRequester(initialFocusRequester)
+                            .testTag("player_play_pause_button"),
+                    )
+                } else {
+                    OverlayActionButton(
+                        icon = Icons.AutoMirrored.Outlined.List,
+                        label = stringResource(R.string.player_channel_list),
+                        onClick = onOpenChannelList,
+                        modifier = Modifier
+                            .focusRequester(initialFocusRequester)
+                            .testTag("player_channels_button"),
+                    )
+                }
                 OverlayActionButton(
                     icon = Icons.Outlined.Audiotrack,
                     label = stringResource(R.string.player_audio_tracks),
@@ -632,15 +716,28 @@ private fun PlayerControlsOverlay(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = stringResource(R.string.player_zap_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            if (!uiState.isVod) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.player_zap_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+    }
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
     }
 }
 

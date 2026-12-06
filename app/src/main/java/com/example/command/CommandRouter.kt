@@ -29,6 +29,10 @@ class CommandRouter(
         _pendingAction.value = null
     }
 
+    fun openVodSession(sessionId: String) {
+        _pendingAction.value = CommandAction.OpenVodSession(sessionId)
+    }
+
     fun consumePendingSearchQuery(): String? {
         val query = _pendingSearchQuery.value
         _pendingSearchQuery.value = null

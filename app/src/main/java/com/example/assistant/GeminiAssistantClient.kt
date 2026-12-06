@@ -51,6 +51,58 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+internal data class AssistantFunctionCall(
+    val name: String,
+    val args: Map<String, JsonElement>,
+)
+
+internal data class AssistantModelResponse(
+    val text: String?,
+    val functionCalls: List<AssistantFunctionCall>,
+)
+
+internal interface AssistantModelSession {
+    val history: List<Content>
+    suspend fun sendMessage(text: String): AssistantModelResponse
+    suspend fun sendMessage(content: Content): AssistantModelResponse
+}
+
+internal interface AssistantChatModel {
+    fun startSession(history: List<Content>): AssistantModelSession
+}
+
+private class FirebaseAssistantChatModel(
+    private val generativeModel: GenerativeModel,
+) : AssistantChatModel {
+    override fun startSession(history: List<Content>): AssistantModelSession {
+        val chat = generativeModel.startChat(history = history)
+        return object : AssistantModelSession {
+            override val history: List<Content>
+                get() = chat.history
+
+            override suspend fun sendMessage(text: String): AssistantModelResponse {
+                val resp = chat.sendMessage(text)
+                return AssistantModelResponse(
+                    text = resp.text,
+                    functionCalls = resp.functionCalls.map { call ->
+                        AssistantFunctionCall(name = call.name, args = call.args)
+                    },
+                )
+            }
+
+            override suspend fun sendMessage(content: Content): AssistantModelResponse {
+                val resp = chat.sendMessage(content)
+                return AssistantModelResponse(
+                    text = resp.text,
+                    functionCalls = resp.functionCalls.map { call ->
+                        AssistantFunctionCall(name = call.name, args = call.args)
+                    },
+                )
+            }
+        }
+    }
+}
+
 data class ChannelChip(
     val id: Long,
     val name: String,
@@ -63,27 +115,37 @@ data class AssistantTurnResult(
     val shouldCloseSheet: Boolean = false,
 )
 
-class GeminiAssistantClient(
+class GeminiAssistantClient internal constructor(
     private val toolRegistry: ToolRegistry,
+    private val primaryModelOverride: AssistantChatModel?,
+    private val fallbackModelOverride: AssistantChatModel?,
 ) {
+    constructor(toolRegistry: ToolRegistry) : this(
+        toolRegistry = toolRegistry,
+        primaryModelOverride = null,
+        fallbackModelOverride = null,
+    )
+
     private val history = mutableListOf<Content>()
+
+    internal fun currentHistory(): List<Content> = history.toList()
 
     private val systemPrompt: Content by lazy {
         content {
             text(
                 """
-                You are the PureStream Live TV and TV Guide assistant.
-                Always use your tools to act rather than guessing channel names, ids, or schedules.
-                Never invent channels, programmes, or claim an action succeeded without running a tool.
+                You are the PureStream Live TV, TV Guide, and Movies & Series assistant.
+                Always use your tools to act rather than guessing channel names, titles, ids, or schedules.
+                Never invent channels, programmes, movies, series, or streams, and never claim an action succeeded without running a tool.
                 Guidelines:
-                - When the user asks to find, watch, or play a channel, call search_channels first unless you already have its exact channel_id from this chat.
-                - When the user asks what is on TV, what sports/shows/movies/hockey are on tonight or right now, call search_guide or whats_on_now.
-                - If the user asks to play or watch a channel or programme found in the search results, call play_channel immediately using its numeric channel_id.
-                - If search_channels or search_guide returns 0 matches, clearly tell the user no matches were found and offer to search differently.
-                - If several channels or programmes match, keep your reply short and invite the user to tap one of the channel chips below your message or tell you which to play.
-                - If the user asks to open a screen (live, guide, favorites, settings, playlists), call open_screen.
-                - If the user asks about movies & series addons, Stremio VOD, recording, or catch-up, explain briefly that you currently handle Live TV, TV Guide, Favorites, and navigation.
-                - Keep replies concise (1 to 3 short sentences).
+                - Live TV: call search_channels to find channels, and play_channel using its numeric channel_id to start playback.
+                - TV Guide: call search_guide or whats_on_now to answer what is on TV now or upcoming, and play_channel when the user asks to watch a programme.
+                - Movies & Series (VOD addons): call search_titles to search movies/series, get_title_details for year/rating/cast/description/seasons, list_streams(id, season, episode) to see playable streams, and play_stream(index) to start playing the chosen stream.
+                - If a search returns 0 matches, clearly tell the user no matches were found and suggest checking Playlists or Addons.
+                - If several Live TV channels match, keep your reply short and invite the user to tap one of the channel chips below your message or tell you which to play.
+                - If the user asks to open a screen (live, guide, vod, favorites, settings, playlists), call open_screen.
+                - If the user asks about recording or catch-up, explain briefly that you handle Live TV, TV Guide, Movies & Series addons, Favorites, and navigation.
+                - Keep replies concise (1 to 3 short sentences). Never output or guess URLs or server addresses.
                 """.trimIndent(),
             )
         }
@@ -93,8 +155,8 @@ class GeminiAssistantClient(
         listOf(Tool.functionDeclarations(buildFunctionDeclarations()))
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
-        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+    private fun createModel(modelName: String, level: ThinkingLevel): AssistantChatModel {
+        val generativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig {
@@ -104,14 +166,15 @@ class GeminiAssistantClient(
             tools = declaredTools,
             systemInstruction = systemPrompt,
         )
+        return FirebaseAssistantChatModel(generativeModel)
     }
 
-    private val primaryModel: GenerativeModel by lazy {
-        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW)
+    private val primaryModel: AssistantChatModel by lazy {
+        primaryModelOverride ?: createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW)
     }
 
-    private val fallbackModel: GenerativeModel by lazy {
-        createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
+    private val fallbackModel: AssistantChatModel by lazy {
+        fallbackModelOverride ?: createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
     }
 
     fun clearHistory() {
@@ -122,25 +185,39 @@ class GeminiAssistantClient(
         val cleanInput = userText.trim()
         require(cleanInput.isNotEmpty()) { "Message cannot be empty." }
 
-        val historySnapshot = history.toList()
+        val historySnapshot = sanitizeHistoryRoles(history)
         return runWithFallback { model ->
-            val chat = model.startChat(history = historySnapshot)
+            val session = model.startSession(history = historySnapshot)
             val matchedChips = mutableListOf<ChannelChip>()
             var shouldCloseSheet = false
 
-            var response = chat.sendMessage(cleanInput)
+            var response = session.sendMessage(cleanInput)
             var rounds = 0
+            var stoppedAtMaxRounds = false
 
-            while (rounds < MAX_TOOL_ROUNDS) {
-                val calls = response.functionCalls
-                if (calls.isEmpty()) break
+            while (response.functionCalls.isNotEmpty()) {
+                if (rounds >= MAX_TOOL_ROUNDS) {
+                    stoppedAtMaxRounds = true
+                    break
+                }
 
                 rounds += 1
+                val calls = response.functionCalls
                 val responseParts = mutableListOf<FunctionResponsePart>()
 
                 for (call in calls) {
                     val toolArgs = ToolArguments(jsonMapToKotlinMap(call.args))
-                    val toolResult = toolRegistry.execute(call.name, toolArgs)
+                    val toolResult = try {
+                        toolRegistry.execute(call.name, toolArgs)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        ToolResult.Error(
+                            sanitizeMetadataText(
+                                t.message?.takeIf { it.isNotBlank() } ?: "Tool '${call.name}' failed.",
+                            ),
+                        )
+                    }
 
                     if ((call.name == LiveAssistantToolNames.SEARCH_CHANNELS ||
                             call.name == LiveAssistantToolNames.SEARCH_GUIDE ||
@@ -155,6 +232,7 @@ class GeminiAssistantClient(
                     }
 
                     if ((call.name == LiveAssistantToolNames.PLAY_CHANNEL ||
+                            call.name == LiveAssistantToolNames.PLAY_STREAM ||
                             call.name == LiveAssistantToolNames.OPEN_SCREEN) &&
                         toolResult is ToolResult.Success
                     ) {
@@ -169,28 +247,46 @@ class GeminiAssistantClient(
                     )
                 }
 
-                val functionResponseContent = content("function") {
+                // Gemini API requires tool response messages to use role "user" (never "function").
+                val functionResponseContent = content(role = "user") {
                     responseParts.forEach { part(it) }
                 }
-                response = chat.sendMessage(functionResponseContent)
+                response = session.sendMessage(functionResponseContent)
             }
 
-            val finalText = response.text?.trim().orEmpty().ifEmpty {
-                if (shouldCloseSheet) {
-                    "Done."
-                } else {
-                    "I could not complete that request. Try rephrasing it."
-                }
+            val finalText = when {
+                stoppedAtMaxRounds && response.text.isNullOrBlank() ->
+                    "I reached the maximum number of steps ($MAX_TOOL_ROUNDS) for that request. Please try asking in a simpler way."
+                !response.text.isNullOrBlank() -> response.text!!.trim()
+                shouldCloseSheet -> "Done."
+                else -> "I could not complete that request. Try rephrasing it."
             }
 
             history.clear()
-            history.addAll(chat.history)
+            history.addAll(sanitizeHistoryRoles(session.history))
 
             AssistantTurnResult(
                 replyText = finalText,
                 channelChips = matchedChips.take(5),
                 shouldCloseSheet = shouldCloseSheet,
             )
+        }
+    }
+
+    private fun sanitizeHistoryRoles(items: List<Content>): List<Content> {
+        return items.map { item ->
+            val currentRole = item.role
+            val normalizedRole = when {
+                currentRole == "model" -> "model"
+                currentRole == "user" -> "user"
+                item.parts.any { it is FunctionResponsePart } -> "user"
+                else -> "user"
+            }
+            if (normalizedRole == currentRole) {
+                item
+            } else {
+                Content(role = normalizedRole, parts = item.parts)
+            }
         }
     }
 
@@ -245,7 +341,7 @@ class GeminiAssistantClient(
     }
 
     private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T,
+        block: suspend (AssistantChatModel) -> T,
     ): T {
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
@@ -305,7 +401,7 @@ class GeminiAssistantClient(
     private fun toolResultToJsonObject(result: ToolResult): JsonObject {
         val payload: Map<String, Any?> = when (result) {
             is ToolResult.Success -> result.data
-            is ToolResult.Error -> mapOf("error" to result.message)
+            is ToolResult.Error -> mapOf("error" to sanitizeMetadataText(result.message))
             is ToolResult.RequiresConfirmation -> mapOf(
                 "requires_confirmation" to true,
                 "action_title" to result.actionTitle,

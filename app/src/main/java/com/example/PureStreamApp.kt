@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.addons.data.AddonRepository
+import com.example.addons.data.StremioHttpClient
 import com.example.assistant.ToolRegistry
 import com.example.assistant.registerLiveTvTools
 import com.example.command.CommandRouter
@@ -15,6 +17,8 @@ import com.example.playlists.data.XtreamClient
 import com.example.settings.data.AssistantSettingsRepository
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.vod.data.VodPlaybackSessionStore
+import com.example.vod.data.VodRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -67,6 +71,31 @@ class AppContainer(application: Application) {
         )
     }
 
+    val stremioHttpClient: StremioHttpClient by lazy {
+        StremioHttpClient(baseOkHttpClient = okHttpClient)
+    }
+
+    val addonRepository: AddonRepository by lazy {
+        AddonRepository(
+            addonDao = database.addonDao(),
+            httpClient = stremioHttpClient,
+            context = appContext,
+        )
+    }
+
+    val vodPlaybackSessionStore: VodPlaybackSessionStore by lazy {
+        VodPlaybackSessionStore()
+    }
+
+    val vodRepository: VodRepository by lazy {
+        VodRepository(
+            addonRepository = addonRepository,
+            httpClient = stremioHttpClient,
+            vodLibraryDao = database.vodLibraryDao(),
+            playbackSessionStore = vodPlaybackSessionStore,
+        )
+    }
+
     val assistantSettingsRepository: AssistantSettingsRepository by lazy {
         AssistantSettingsRepository(application)
     }
@@ -82,6 +111,7 @@ class AppContainer(application: Application) {
                 channelRepository = channelRepository,
                 commandRouter = commandRouter,
                 guideRepository = guideRepository,
+                vodRepository = vodRepository,
             )
         }
     }

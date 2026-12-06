@@ -60,8 +60,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import android.net.Uri
 import com.example.AppContainer
 import com.example.R
+import com.example.addons.AddonsSettingsScreen
+import com.example.addons.AddonsSettingsViewModel
 import com.example.assistant.AssistantSheet
 import com.example.assistant.AssistantViewModel
 import com.example.command.AppScreenTarget
@@ -81,7 +84,10 @@ import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.rememberAdaptiveLayoutInfo
 import com.example.ui.theme.tvFocusStyle
+import com.example.vod.VodDetailsScreen
+import com.example.vod.VodDetailsViewModel
 import com.example.vod.VodScreen
+import com.example.vod.VodViewModel
 
 import com.example.guide.GuideScreen
 import com.example.guide.GuideViewModel
@@ -112,12 +118,21 @@ fun PureStreamAppShell(
         }
     }
 
+    LaunchedEffect(Unit) {
+        appContainer.addonRepository.ensureBuiltInAddonsSeeded()
+    }
+
     val pendingAction by appContainer.commandRouter.pendingAction.collectAsStateWithLifecycle()
     LaunchedEffect(pendingAction) {
         val action = pendingAction ?: return@LaunchedEffect
         when (action) {
             is CommandAction.OpenChannel -> {
                 navController.navigate(playerRoute(action.channelId, ALL_CHANNELS_GROUP_KEY)) {
+                    launchSingleTop = true
+                }
+            }
+            is CommandAction.OpenVodSession -> {
+                navController.navigate(vodPlayerRoute(action.sessionId)) {
                     launchSingleTop = true
                 }
             }
@@ -443,12 +458,51 @@ private fun PureStreamNavHost(
             )
         }
         composable(ROUTE_VOD) {
-            VodScreen()
+            val viewModel: VodViewModel = viewModel(
+                factory = VodViewModel.provideFactory(
+                    addonRepository = appContainer.addonRepository,
+                    vodRepository = appContainer.vodRepository,
+                ),
+            )
+            VodScreen(
+                viewModel = viewModel,
+                onOpenDetails = { type, metaId ->
+                    navController.navigate(vodDetailsRoute(type, metaId))
+                },
+                onNavigateToAddons = {
+                    navController.navigate(ROUTE_ADDONS_SETTINGS)
+                },
+            )
+        }
+        composable(
+            route = ROUTE_VOD_DETAILS,
+            arguments = listOf(
+                navArgument("type") { type = NavType.StringType },
+                navArgument("metaId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val type = Uri.decode(backStackEntry.arguments?.getString("type").orEmpty())
+            val metaId = Uri.decode(backStackEntry.arguments?.getString("metaId").orEmpty())
+            val viewModel: VodDetailsViewModel = viewModel(
+                factory = VodDetailsViewModel.provideFactory(
+                    type = type,
+                    metaId = metaId,
+                    vodRepository = appContainer.vodRepository,
+                ),
+            )
+            VodDetailsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onPlaySession = { sessionId ->
+                    navController.navigate(vodPlayerRoute(sessionId))
+                },
+            )
         }
         composable(ROUTE_SETTINGS) {
             val viewModel: SettingsViewModel = viewModel(
                 factory = SettingsViewModel.provideFactory(
                     playlistRepository = appContainer.playlistRepository,
+                    addonRepository = appContainer.addonRepository,
                     playbackSettingsRepository = appContainer.playbackSettingsRepository,
                     guideSettingsRepository = appContainer.guideSettingsRepository,
                     guideRepository = appContainer.guideRepository,
@@ -460,12 +514,26 @@ private fun PureStreamNavHost(
                 onNavigateToPlaylists = {
                     navController.navigate(ROUTE_PLAYLISTS)
                 },
+                onNavigateToAddons = {
+                    navController.navigate(ROUTE_ADDONS_SETTINGS)
+                },
                 onNavigateToPlaybackSettings = {
                     navController.navigate(ROUTE_PLAYBACK_SETTINGS)
                 },
                 onNavigateToGuideSettings = {
                     navController.navigate(ROUTE_GUIDE_SETTINGS)
                 },
+            )
+        }
+        composable(ROUTE_ADDONS_SETTINGS) {
+            val viewModel: AddonsSettingsViewModel = viewModel(
+                factory = AddonsSettingsViewModel.provideFactory(
+                    addonRepository = appContainer.addonRepository,
+                ),
+            )
+            AddonsSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
         composable(ROUTE_PLAYBACK_SETTINGS) {
@@ -505,6 +573,31 @@ private fun PureStreamNavHost(
             )
         }
         composable(
+            route = ROUTE_VOD_PLAYER,
+            arguments = listOf(
+                navArgument("sessionId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val sessionId = Uri.decode(backStackEntry.arguments?.getString("sessionId").orEmpty())
+            val viewModel: PlayerViewModel = viewModel(
+                factory = PlayerViewModel.provideFactory(
+                    vodSessionId = sessionId,
+                    appContext = appContainer.appContext,
+                    okHttpClient = appContainer.okHttpClient,
+                    channelRepository = appContainer.channelRepository,
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                    guideRepository = appContainer.guideRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
+                    vodPlaybackSessionStore = appContainer.vodPlaybackSessionStore,
+                    vodRepository = appContainer.vodRepository,
+                ),
+            )
+            PlayerScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(
             route = ROUTE_PLAYER,
             arguments = listOf(
                 navArgument("channelId") { type = NavType.LongType },
@@ -526,6 +619,8 @@ private fun PureStreamNavHost(
                     playbackSettingsRepository = appContainer.playbackSettingsRepository,
                     guideRepository = appContainer.guideRepository,
                     guideSettingsRepository = appContainer.guideSettingsRepository,
+                    vodPlaybackSessionStore = appContainer.vodPlaybackSessionStore,
+                    vodRepository = appContainer.vodRepository,
                 ),
             )
             PlayerScreen(
