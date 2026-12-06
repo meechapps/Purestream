@@ -3,12 +3,17 @@ package com.example
 import android.app.Application
 import android.content.Context
 import com.example.assistant.ToolRegistry
+import com.example.assistant.registerLiveTvTools
 import com.example.command.CommandRouter
 import com.example.core.database.AppDatabase
+import com.example.guide.data.GuideRepository
+import com.example.guide.data.GuideWorkScheduler
 import com.example.live.data.ChannelRepository
 import com.example.playlists.data.M3uStreamParser
 import com.example.playlists.data.PlaylistRepository
 import com.example.playlists.data.XtreamClient
+import com.example.settings.data.AssistantSettingsRepository
+import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettingsRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -50,12 +55,35 @@ class AppContainer(application: Application) {
         PlaybackSettingsRepository(application)
     }
 
-    val toolRegistry: ToolRegistry by lazy {
-        ToolRegistry()
+    val guideSettingsRepository: GuideSettingsRepository by lazy {
+        GuideSettingsRepository(application)
+    }
+
+    val guideRepository: GuideRepository by lazy {
+        GuideRepository(
+            database = database,
+            okHttpClient = okHttpClient,
+            guideSettingsRepository = guideSettingsRepository,
+        )
+    }
+
+    val assistantSettingsRepository: AssistantSettingsRepository by lazy {
+        AssistantSettingsRepository(application)
     }
 
     val commandRouter: CommandRouter by lazy {
         CommandRouter(channelRepository = channelRepository)
+    }
+
+    val toolRegistry: ToolRegistry by lazy {
+        ToolRegistry().apply {
+            registerLiveTvTools(
+                toolRegistry = this,
+                channelRepository = channelRepository,
+                commandRouter = commandRouter,
+                guideRepository = guideRepository,
+            )
+        }
     }
 }
 
@@ -66,5 +94,8 @@ class PureStreamApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        runCatching {
+            GuideWorkScheduler.schedulePeriodicSync(this)
+        }
     }
 }

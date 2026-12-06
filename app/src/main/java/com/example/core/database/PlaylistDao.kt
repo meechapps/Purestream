@@ -39,6 +39,31 @@ interface PlaylistDao {
         lastError: String?,
     )
 
+    @Query("SELECT * FROM playlists ORDER BY id DESC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("UPDATE playlists SET autoEpgUrl = :autoEpgUrl WHERE id = :id")
+    suspend fun updateAutoEpgUrl(id: Long, autoEpgUrl: String)
+
+    @Query("UPDATE playlists SET customEpgUrl = :customEpgUrl WHERE id = :id")
+    suspend fun updateCustomEpgUrl(id: Long, customEpgUrl: String)
+
+    @Query(
+        """
+        UPDATE playlists
+        SET epgLastUpdatedAt = :epgLastUpdatedAt,
+            epgProgramCount = :epgProgramCount,
+            epgLastError = :epgLastError
+        WHERE id = :id
+        """,
+    )
+    suspend fun updatePlaylistEpgStatus(
+        id: Long,
+        epgLastUpdatedAt: Long,
+        epgProgramCount: Int,
+        epgLastError: String?,
+    )
+
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylistById(id: Long)
 }

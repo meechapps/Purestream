@@ -75,9 +75,14 @@ class PlaylistRepository(
         playlistSummaries.first()
     }
 
-    suspend fun addM3uPlaylist(name: String, url: String): Result<Int> {
+    suspend fun addM3uPlaylist(
+        name: String,
+        url: String,
+        customEpgUrl: String = "",
+    ): Result<Int> {
         val cleanName = name.trim()
         val cleanUrl = url.trim()
+        val cleanEpg = customEpgUrl.trim()
         if (cleanName.isBlank()) {
             val error = PlaylistImportException("Please enter a playlist name.")
             _importStatus.update { it.copy(lastErrorMessage = error.message) }
@@ -95,6 +100,11 @@ class PlaylistRepository(
             _importStatus.update { it.copy(lastErrorMessage = error.message) }
             return Result.failure(error)
         }
+        if (cleanEpg.isNotEmpty() && !isValidHttpUrl(cleanEpg)) {
+            val error = PlaylistImportException("TV Guide URL must be a valid http:// or https:// URL.")
+            _importStatus.update { it.copy(lastErrorMessage = error.message) }
+            return Result.failure(error)
+        }
 
         val playlistId = withContext(Dispatchers.IO) {
             playlistDao.insertPlaylist(
@@ -102,6 +112,7 @@ class PlaylistRepository(
                     name = cleanName,
                     type = PlaylistType.M3U.name,
                     m3uUrl = cleanUrl,
+                    customEpgUrl = cleanEpg,
                 ),
             )
         }
@@ -113,11 +124,13 @@ class PlaylistRepository(
         serverUrl: String,
         username: String,
         password: String,
+        customEpgUrl: String = "",
     ): Result<Int> {
         val cleanName = name.trim()
         val cleanServer = serverUrl.trim().trimEnd('/')
         val cleanUser = username.trim()
         val cleanPass = password.trim()
+        val cleanEpg = customEpgUrl.trim()
 
         if (cleanName.isBlank()) {
             val error = PlaylistImportException("Please enter a playlist name.")
@@ -141,7 +154,13 @@ class PlaylistRepository(
             _importStatus.update { it.copy(lastErrorMessage = error.message) }
             return Result.failure(error)
         }
+        if (cleanEpg.isNotEmpty() && !isValidHttpUrl(cleanEpg)) {
+            val error = PlaylistImportException("TV Guide URL must be a valid http:// or https:// URL.")
+            _importStatus.update { it.copy(lastErrorMessage = error.message) }
+            return Result.failure(error)
+        }
 
+        val autoEpgUrl = buildXtreamXmltvUrl(cleanServer, cleanUser, cleanPass).orEmpty()
         val playlistId = withContext(Dispatchers.IO) {
             playlistDao.insertPlaylist(
                 PlaylistEntity(
@@ -150,6 +169,8 @@ class PlaylistRepository(
                     serverUrl = cleanServer,
                     username = cleanUser,
                     password = cleanPass,
+                    autoEpgUrl = autoEpgUrl,
+                    customEpgUrl = cleanEpg,
                 ),
             )
         }
@@ -162,6 +183,19 @@ class PlaylistRepository(
         withContext(Dispatchers.IO) {
             playlistDao.updatePlaylistName(playlistId, trimmed)
         }
+    }
+
+    suspend fun updateCustomEpgUrl(playlistId: Long, customEpgUrl: String): Result<Unit> {
+        val trimmed = customEpgUrl.trim()
+        if (trimmed.isNotEmpty() && !isValidHttpUrl(trimmed)) {
+            val error = PlaylistImportException("TV Guide URL must be a valid http:// or https:// URL.")
+            _importStatus.update { it.copy(lastErrorMessage = error.message) }
+            return Result.failure(error)
+        }
+        withContext(Dispatchers.IO) {
+            playlistDao.updateCustomEpgUrl(playlistId, trimmed)
+        }
+        return Result.success(Unit)
     }
 
     suspend fun deletePlaylist(playlistId: Long) {
@@ -243,25 +277,37 @@ class PlaylistRepository(
             val body = response.body
                 ?: throw PlaylistImportException("Server returned an empty playlist response.")
 
-            var count = 0
+            var parseResult = M3uParseResult(channelCount = 0)
             database.withTransaction {
                 val preserved = channelDao.getSavedUserStatesForPlaylist(playlist.id)
                     .associateBy { it.streamUrl }
                 channelDao.deleteChannelsByPlaylistId(playlist.id)
-                count = m3uStreamParser.parse(
+                parseResult = m3uStreamParser.parseWithMetadata(
                     inputStream = body.byteStream(),
                     playlistId = playlist.id,
                 ) { batch ->
                     channelDao.insertChannels(applyPreservedUserState(batch, preserved))
                 }
+                val discoveredEpg = parseResult.discoveredEpgUrl.orEmpty()
+                if (discoveredEpg != playlist.autoEpgUrl) {
+                    playlistDao.updateAutoEpgUrl(playlist.id, discoveredEpg)
+                }
             }
-            return count
+            return parseResult.channelCount
         }
     }
 
     private suspend fun importXtream(playlist: PlaylistEntity): Int {
         var count = 0
         database.withTransaction {
+            val autoEpg = buildXtreamXmltvUrl(
+                serverUrl = playlist.serverUrl,
+                username = playlist.username,
+                password = playlist.password,
+            ).orEmpty()
+            if (autoEpg.isNotEmpty() && autoEpg != playlist.autoEpgUrl) {
+                playlistDao.updateAutoEpgUrl(playlist.id, autoEpg)
+            }
             val preserved = channelDao.getSavedUserStatesForPlaylist(playlist.id)
                 .associateBy { it.streamUrl }
             channelDao.deleteChannelsByPlaylistId(playlist.id)
@@ -288,11 +334,32 @@ class PlaylistRepository(
                 channel.copy(
                     isFavorite = saved.isFavorite,
                     lastWatchedAt = saved.lastWatchedAt,
+                    manualGuideChannelId = saved.manualGuideChannelId,
                 )
             } else {
                 channel
             }
         }
+    }
+
+    private fun isValidHttpUrl(raw: String): Boolean {
+        return (raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true)) &&
+            raw.toHttpUrlOrNull() != null
+    }
+
+    private fun buildXtreamXmltvUrl(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): String? {
+        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull() ?: return null
+        return base.newBuilder()
+            .addPathSegment("xmltv.php")
+            .addQueryParameter("username", username)
+            .addQueryParameter("password", password)
+            .build()
+            .toString()
     }
 
     private fun toUserFriendlyError(t: Throwable): String {

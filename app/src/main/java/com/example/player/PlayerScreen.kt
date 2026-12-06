@@ -47,10 +47,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -366,12 +368,9 @@ fun PlayerScreen(
                 onOpenAspectRatio = { viewModel.openDialog(PlayerDialogType.ASPECT_RATIO) },
             )
         }
-    }
 
-    // Modal pickers & in-player channel list
-    when (uiState.activeDialog) {
-        PlayerDialogType.CHANNEL_LIST -> {
-            PlayerChannelListDialog(
+        if (uiState.activeDialog == PlayerDialogType.CHANNEL_LIST) {
+            PlayerChannelListOverlay(
                 channels = uiState.groupChannels,
                 currentChannelId = uiState.channel?.id ?: -1L,
                 isLoading = uiState.isLoadingChannelList,
@@ -384,6 +383,10 @@ fun PlayerScreen(
                 onDismiss = viewModel::closeDialog,
             )
         }
+    }
+
+    // Modal track & aspect ratio pickers
+    when (uiState.activeDialog) {
         PlayerDialogType.AUDIO_TRACKS -> {
             AudioTrackPickerDialog(
                 tracks = uiState.audioTracks,
@@ -406,6 +409,7 @@ fun PlayerScreen(
                 onDismiss = viewModel::closeDialog,
             )
         }
+        PlayerDialogType.CHANNEL_LIST,
         PlayerDialogType.NONE -> Unit
     }
 }
@@ -523,6 +527,73 @@ private fun PlayerControlsOverlay(
                 .padding(horizontal = 16.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val now = uiState.nowNext?.now
+            val next = uiState.nowNext?.next
+            if (now != null || next != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = PureStreamThemeTokens.colors.playerChipBackground,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .widthIn(max = 540.dp)
+                        .testTag("player_now_next_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        if (now != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.live_now_prefix, now.title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val timeText = remember(now.startTimeMs, now.endTimeMs) {
+                                    val df = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                                    "${df.format(java.util.Date(now.startTimeMs))} - ${df.format(java.util.Date(now.endTimeMs))}"
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = timeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { now.progressFraction(uiState.currentTimeMs) },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(50)),
+                            )
+                        }
+                        if (next != null) {
+                            if (now != null) Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.live_next_prefix, next.title),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -52,6 +52,10 @@ class ChannelRepository(
         channelDao.getChannelById(channelId)?.toMetadata()
     }
 
+    suspend fun getChannelById(channelId: Long): ChannelEntity? = withContext(Dispatchers.IO) {
+        channelDao.getChannelById(channelId)
+    }
+
     suspend fun searchGroups(
         query: String,
         limit: Int = 50,
@@ -66,6 +70,17 @@ class ChannelRepository(
     ): List<ChannelMetadata> = withContext(Dispatchers.IO) {
         channelDao.getChannelsPage(
             groupTitle = groupTitle?.trim()?.ifBlank { null },
+            query = query.trim(),
+            limit = limit,
+            offset = 0,
+        ).map { it.toMetadata() }
+    }
+
+    suspend fun searchFavorites(
+        query: String,
+        limit: Int = 10,
+    ): List<ChannelMetadata> = withContext(Dispatchers.IO) {
+        channelDao.getFavoriteChannelsPage(
             query = query.trim(),
             limit = limit,
             offset = 0,

@@ -7,6 +7,11 @@ import java.io.InputStreamReader
 
 class PlaylistImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+data class M3uParseResult(
+    val channelCount: Int,
+    val discoveredEpgUrl: String? = null,
+)
+
 /**
  * Streaming M3U / M3U8 parser capable of handling 50,000+ entries with constant low memory usage.
  */
@@ -26,10 +31,25 @@ class M3uStreamParser {
         batchSize: Int = 1000,
         onBatch: suspend (List<ChannelEntity>) -> Unit,
     ): Int {
+        return parseWithMetadata(
+            inputStream = inputStream,
+            playlistId = playlistId,
+            batchSize = batchSize,
+            onBatch = onBatch,
+        ).channelCount
+    }
+
+    suspend fun parseWithMetadata(
+        inputStream: InputStream,
+        playlistId: Long,
+        batchSize: Int = 1000,
+        onBatch: suspend (List<ChannelEntity>) -> Unit,
+    ): M3uParseResult {
         val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 64 * 1024)
         val batch = ArrayList<ChannelEntity>(batchSize)
         var pendingExtInf: ExtInfMetadata? = null
         var fallbackGroupTitle: String? = null
+        var discoveredEpgUrl: String? = null
         var totalCount = 0
         var isFirstLine = true
 
@@ -44,6 +64,11 @@ class M3uStreamParser {
                 if (trimmed.isEmpty()) continue
 
                 when {
+                    trimmed.startsWith("#EXTM3U", ignoreCase = true) -> {
+                        if (discoveredEpgUrl == null) {
+                            discoveredEpgUrl = extractM3uHeaderEpgUrl(trimmed)
+                        }
+                    }
                     trimmed.startsWith("#EXTINF:", ignoreCase = true) -> {
                         pendingExtInf = parseExtInfLine(trimmed)
                     }
@@ -51,7 +76,7 @@ class M3uStreamParser {
                         fallbackGroupTitle = trimmed.substringAfter(":").trim()
                     }
                     trimmed.startsWith("#") -> {
-                        // Skip #EXTM3U, #EXTVLCOPT, #KODIPROP, comments, etc.
+                        // Skip #EXTVLCOPT, #KODIPROP, comments, etc.
                     }
                     else -> {
                         if (isLikelyStreamUrl(trimmed) || pendingExtInf != null) {
@@ -100,7 +125,25 @@ class M3uStreamParser {
             )
         }
 
-        return totalCount
+        return M3uParseResult(
+            channelCount = totalCount,
+            discoveredEpgUrl = discoveredEpgUrl,
+        )
+    }
+
+    private fun extractM3uHeaderEpgUrl(headerLine: String): String? {
+        val raw = extractAttribute(headerLine, "url-tvg")
+            .ifBlank { extractAttribute(headerLine, "x-tvg-url") }
+            .ifBlank { extractAttribute(headerLine, "tvg-url") }
+        if (raw.isBlank()) return null
+
+        // Headers sometimes provide multiple comma-separated XMLTV URLs; pick the first valid http/https URL.
+        return raw.split(',')
+            .map { it.trim() }
+            .firstOrNull { candidate ->
+                candidate.startsWith("http://", ignoreCase = true) ||
+                    candidate.startsWith("https://", ignoreCase = true)
+            }
     }
 
     private fun parseExtInfLine(line: String): ExtInfMetadata {

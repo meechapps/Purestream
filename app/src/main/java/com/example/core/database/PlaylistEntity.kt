@@ -20,4 +20,12 @@ data class PlaylistEntity(
     val channelCount: Int = 0,
     val lastUpdatedAt: Long = 0L,
     val lastError: String? = null,
-)
+    val autoEpgUrl: String = "",
+    val customEpgUrl: String = "",
+    val epgLastUpdatedAt: Long = 0L,
+    val epgProgramCount: Int = 0,
+    val epgLastError: String? = null,
+) {
+    val effectiveEpgUrl: String
+        get() = customEpgUrl.trim().ifBlank { autoEpgUrl.trim() }
+}

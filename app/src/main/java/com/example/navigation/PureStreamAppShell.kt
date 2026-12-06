@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -31,9 +35,14 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -53,6 +62,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.AppContainer
 import com.example.R
+import com.example.assistant.AssistantSheet
+import com.example.assistant.AssistantViewModel
 import com.example.command.AppScreenTarget
 import com.example.command.CommandAction
 import com.example.live.LiveScreen
@@ -66,14 +77,17 @@ import com.example.settings.PlaybackSettingsScreen
 import com.example.settings.PlaybackSettingsViewModel
 import com.example.settings.SettingsScreen
 import com.example.settings.SettingsViewModel
+import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.rememberAdaptiveLayoutInfo
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.VodScreen
 
-/**
- * Adaptive navigation shell supporting phone bottom NavigationBar and
- * tablet/landscape NavigationRail so D-pad / TV navigation can extend cleanly later.
- */
+import com.example.guide.GuideScreen
+import com.example.guide.GuideViewModel
+import com.example.settings.GuideSettingsScreen
+import com.example.settings.GuideSettingsViewModel
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PureStreamAppShell(
@@ -114,84 +128,194 @@ fun PureStreamAppShell(
                 when (action.screen) {
                     AppScreenTarget.LIVE,
                     AppScreenTarget.FAVORITES -> navigateToTab(TopLevelDestination.LIVE)
+                    AppScreenTarget.GUIDE -> navigateToTab(TopLevelDestination.GUIDE)
                     AppScreenTarget.VOD -> navigateToTab(TopLevelDestination.VOD)
                     AppScreenTarget.SETTINGS -> navigateToTab(TopLevelDestination.SETTINGS)
                     AppScreenTarget.PLAYLISTS -> navController.navigate(ROUTE_PLAYLISTS) {
                         launchSingleTop = true
                     }
-                    AppScreenTarget.GUIDE -> Unit
                 }
             }
         }
         appContainer.commandRouter.consumePendingAction()
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 600.dp
+    val assistantViewModel: AssistantViewModel = viewModel(
+        factory = AssistantViewModel.provideFactory(
+            assistantSettingsRepository = appContainer.assistantSettingsRepository,
+            toolRegistry = appContainer.toolRegistry,
+        ),
+    )
+    val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
+    var isAssistantSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                if (showTopLevelChrome) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(brush = PureStreamThemeTokens.colors.headerGradient),
-                    ) {
-                        CenterAlignedTopAppBar(
-                            title = {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                                containerColor = Color.Transparent,
-                                titleContentColor = MaterialTheme.colorScheme.onBackground,
-                            ),
-                        )
-                        Box(
+    LaunchedEffect(assistantUiState.isEnabled) {
+        if (!assistantUiState.isEnabled) {
+            isAssistantSheetOpen = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        assistantViewModel.closeSheetEvents.collect {
+            isAssistantSheetOpen = false
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val adaptiveInfo = rememberAdaptiveLayoutInfo(
+            availableWidth = maxWidth,
+            availableHeight = maxHeight,
+        )
+        val useNavigationRail = adaptiveInfo.isWideScreen
+
+        CompositionLocalProvider(LocalAdaptiveLayoutInfo provides adaptiveInfo) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                floatingActionButton = {
+                    if (showTopLevelChrome && assistantUiState.isEnabled) {
+                        FloatingActionButton(
+                            onClick = { isAssistantSheetOpen = true },
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(PureStreamThemeTokens.colors.headerBorder.copy(alpha = 0.45f)),
-                        )
+                                .minimumInteractiveComponentSize()
+                                .tvFocusStyle(CircleShape)
+                                .testTag("assistant_fab"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = stringResource(R.string.assistant_fab_description),
+                            )
+                        }
                     }
-                }
-            },
-            bottomBar = {
-                if (showTopLevelChrome && !useNavigationRail) {
-                    val navItemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = MaterialTheme.colorScheme.tertiary,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(
+                },
+                topBar = {
+                    if (showTopLevelChrome) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(1.dp)
-                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                .background(brush = PureStreamThemeTokens.colors.headerGradient),
+                        ) {
+                            CenterAlignedTopAppBar(
+                                title = {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(PureStreamThemeTokens.colors.headerBorder.copy(alpha = 0.45f)),
+                            )
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (showTopLevelChrome && !useNavigationRail) {
+                        val navItemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.tertiary,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        NavigationBar(
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                destinations.forEach { destination ->
+                                    val selected = currentDestination?.hierarchy?.any {
+                                        it.route == destination.route
+                                    } == true
+                                    val label = stringResource(destination.labelResId)
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateToTab(destination) },
+                                        colors = navItemColors,
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) {
+                                                    destination.selectedIcon
+                                                } else {
+                                                    destination.unselectedIcon
+                                                },
+                                                contentDescription = label,
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .tvFocusStyle(RoundedCornerShape(16.dp))
+                                            .testTag(destination.testTag),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                val contentModifier = if (showTopLevelChrome) {
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+
+                Row(modifier = contentModifier) {
+                    if (showTopLevelChrome && useNavigationRail) {
+                        val railItemColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.tertiary,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(
+                                        WindowInsetsSides.Start + WindowInsetsSides.Vertical,
+                                    ),
+                                ),
                         ) {
+                            Spacer(modifier = Modifier.weight(1f))
                             destinations.forEach { destination ->
                                 val selected = currentDestination?.hierarchy?.any {
                                     it.route == destination.route
                                 } == true
                                 val label = stringResource(destination.labelResId)
-                                NavigationBarItem(
+                                NavigationRailItem(
                                     selected = selected,
                                     onClick = { navigateToTab(destination) },
-                                    colors = navItemColors,
+                                    colors = railItemColors,
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) {
@@ -210,89 +334,44 @@ fun PureStreamAppShell(
                                         )
                                     },
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .tvFocusStyle(RoundedCornerShape(16.dp))
                                         .testTag(destination.testTag),
                                 )
                             }
+                            Spacer(modifier = Modifier.weight(1f))
                         }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        PureStreamNavHost(
+                            navController = navController,
+                            appContainer = appContainer,
+                        )
                     }
                 }
-            },
-        ) { innerPadding ->
-            val contentModifier = if (showTopLevelChrome) {
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            } else {
-                Modifier.fillMaxSize()
             }
 
-            Row(modifier = contentModifier) {
-                if (showTopLevelChrome && useNavigationRail) {
-                    val railItemColors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = MaterialTheme.colorScheme.tertiary,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .windowInsetsPadding(
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Start),
-                            ),
-                    ) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        destinations.forEach { destination ->
-                            val selected = currentDestination?.hierarchy?.any {
-                                it.route == destination.route
-                            } == true
-                            val label = stringResource(destination.labelResId)
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateToTab(destination) },
-                                colors = railItemColors,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) {
-                                            destination.selectedIcon
-                                        } else {
-                                            destination.unselectedIcon
-                                        },
-                                        contentDescription = label,
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier
-                                    .tvFocusStyle(RoundedCornerShape(16.dp))
-                                    .testTag(destination.testTag),
-                            )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    )
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    PureStreamNavHost(
-                        navController = navController,
-                        appContainer = appContainer,
-                    )
-                }
+            if (isAssistantSheetOpen && assistantUiState.isEnabled) {
+                AssistantSheet(
+                    uiState = assistantUiState,
+                    onDismiss = { isAssistantSheetOpen = false },
+                    onInputChanged = assistantViewModel::onInputChanged,
+                    onSendClick = assistantViewModel::sendCurrentInput,
+                    onVoiceResult = assistantViewModel::sendVoiceResult,
+                    onSetListening = assistantViewModel::setListening,
+                    onShowNotice = assistantViewModel::showNotice,
+                    onClearNotice = assistantViewModel::clearNotice,
+                    onClearChat = assistantViewModel::clearChat,
+                    onAcknowledgeDisclosure = assistantViewModel::acknowledgeDisclosure,
+                    onChannelChipClick = assistantViewModel::onChannelChipClicked,
+                )
             }
         }
     }
@@ -314,6 +393,8 @@ private fun PureStreamNavHost(
                 factory = LiveViewModel.provideFactory(
                     channelRepository = appContainer.channelRepository,
                     playlistRepository = appContainer.playlistRepository,
+                    guideRepository = appContainer.guideRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
                 ),
             )
             val pendingSearch by appContainer.commandRouter.pendingSearchQuery.collectAsStateWithLifecycle()
@@ -342,6 +423,25 @@ private fun PureStreamNavHost(
                 },
             )
         }
+        composable(ROUTE_GUIDE) {
+            val viewModel: GuideViewModel = viewModel(
+                factory = GuideViewModel.provideFactory(
+                    appContext = appContainer.appContext,
+                    channelRepository = appContainer.channelRepository,
+                    guideRepository = appContainer.guideRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
+                ),
+            )
+            GuideScreen(
+                viewModel = viewModel,
+                onChannelClick = { channelId ->
+                    navController.navigate(playerRoute(channelId, ALL_CHANNELS_GROUP_KEY))
+                },
+                onNavigateToPlaylists = {
+                    navController.navigate(ROUTE_PLAYLISTS)
+                },
+            )
+        }
         composable(ROUTE_VOD) {
             VodScreen()
         }
@@ -350,6 +450,9 @@ private fun PureStreamNavHost(
                 factory = SettingsViewModel.provideFactory(
                     playlistRepository = appContainer.playlistRepository,
                     playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
+                    guideRepository = appContainer.guideRepository,
+                    assistantSettingsRepository = appContainer.assistantSettingsRepository,
                 ),
             )
             SettingsScreen(
@@ -359,6 +462,9 @@ private fun PureStreamNavHost(
                 },
                 onNavigateToPlaybackSettings = {
                     navController.navigate(ROUTE_PLAYBACK_SETTINGS)
+                },
+                onNavigateToGuideSettings = {
+                    navController.navigate(ROUTE_GUIDE_SETTINGS)
                 },
             )
         }
@@ -373,9 +479,25 @@ private fun PureStreamNavHost(
                 onNavigateBack = { navController.popBackStack() },
             )
         }
+        composable(ROUTE_GUIDE_SETTINGS) {
+            val viewModel: GuideSettingsViewModel = viewModel(
+                factory = GuideSettingsViewModel.provideFactory(
+                    appContext = appContainer.appContext,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
+                    guideRepository = appContainer.guideRepository,
+                ),
+            )
+            GuideSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
         composable(ROUTE_PLAYLISTS) {
             val viewModel: PlaylistsViewModel = viewModel(
-                factory = PlaylistsViewModel.provideFactory(appContainer.playlistRepository),
+                factory = PlaylistsViewModel.provideFactory(
+                    playlistRepository = appContainer.playlistRepository,
+                    guideRepository = appContainer.guideRepository,
+                ),
             )
             PlaylistsScreen(
                 viewModel = viewModel,
@@ -402,6 +524,8 @@ private fun PureStreamNavHost(
                     okHttpClient = appContainer.okHttpClient,
                     channelRepository = appContainer.channelRepository,
                     playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                    guideRepository = appContainer.guideRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
                 ),
             )
             PlayerScreen(

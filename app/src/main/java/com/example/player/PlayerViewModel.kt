@@ -29,12 +29,19 @@ import com.example.core.database.PlaylistType
 import com.example.live.data.ChannelRepository
 import com.example.settings.data.PlaybackSettings
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.guide.data.ChannelNowNext
+import com.example.guide.data.GuideRepository
+import com.example.settings.data.GuideSettingsRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.Locale
@@ -81,6 +88,8 @@ data class PlayerUiState(
     val groupChannels: List<ChannelEntity> = emptyList(),
     val isLoadingChannelList: Boolean = false,
     val hasMoreGroupChannels: Boolean = false,
+    val nowNext: com.example.guide.data.ChannelNowNext? = null,
+    val currentTimeMs: Long = System.currentTimeMillis(),
 )
 
 @OptIn(UnstableApi::class)
@@ -91,6 +100,8 @@ class PlayerViewModel(
     okHttpClient: OkHttpClient,
     private val channelRepository: ChannelRepository,
     private val playbackSettingsRepository: PlaybackSettingsRepository,
+    private val guideRepository: com.example.guide.data.GuideRepository,
+    private val guideSettingsRepository: com.example.settings.data.GuideSettingsRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState(groupKey = initialGroupKey))
@@ -172,6 +183,29 @@ class PlayerViewModel(
         )
 
         loadChannel(initialChannelId)
+
+        viewModelScope.launch {
+            _uiState
+                .map { it.channel }
+                .distinctUntilChanged()
+                .collectLatest { channel ->
+                    while (isActive) {
+                        val nowMs = System.currentTimeMillis()
+                        val shift = guideSettingsRepository.getSettings().timeShiftHours
+                        val nowNext = if (channel != null) {
+                            guideRepository.getNowNextForChannel(
+                                channel = channel,
+                                nowMs = nowMs,
+                                timeShiftHours = shift,
+                            )
+                        } else {
+                            null
+                        }
+                        _uiState.update { it.copy(nowNext = nowNext, currentTimeMs = nowMs) }
+                        delay(30_000L)
+                    }
+                }
+        }
     }
 
     fun loadChannel(channelId: Long) {
@@ -576,6 +610,8 @@ class PlayerViewModel(
             okHttpClient: OkHttpClient,
             channelRepository: ChannelRepository,
             playbackSettingsRepository: PlaybackSettingsRepository,
+            guideRepository: com.example.guide.data.GuideRepository,
+            guideSettingsRepository: com.example.settings.data.GuideSettingsRepository,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -586,6 +622,8 @@ class PlayerViewModel(
                         okHttpClient = okHttpClient,
                         channelRepository = channelRepository,
                         playbackSettingsRepository = playbackSettingsRepository,
+                        guideRepository = guideRepository,
+                        guideSettingsRepository = guideSettingsRepository,
                     )
                 }
             }

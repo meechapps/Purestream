@@ -48,4 +48,29 @@ class M3uStreamParserTest {
         assertEquals("Uncategorized", parsed[2].groupTitle)
         assertEquals("Plain Channel", parsed[2].name)
     }
+
+    @Test
+    fun parseWithMetadata_extractsUrlTvgAndChannels() = runTest {
+        val m3u = """
+            #EXTM3U url-tvg="http://epg.example/guide.xml.gz" x-tvg-url="http://fallback.example/guide.xml"
+            #EXTINF:-1 tvg-id="ch1",Channel 1
+            http://stream.example/1.m3u8
+        """.trimIndent()
+
+        val parser = M3uStreamParser()
+        val channels = mutableListOf<com.example.core.database.ChannelEntity>()
+
+        val result = parser.parseWithMetadata(
+            inputStream = ByteArrayInputStream(m3u.toByteArray()),
+            playlistId = 10L,
+            batchSize = 10,
+        ) { batch ->
+            channels.addAll(batch)
+        }
+
+        assertEquals("http://epg.example/guide.xml.gz", result.discoveredEpgUrl)
+        assertEquals(1, result.channelCount)
+        assertEquals(1, channels.size)
+        assertEquals("Channel 1", channels.first().name)
+    }
 }

@@ -22,6 +22,8 @@ import androidx.room.PrimaryKey
         Index(value = ["name"]),
         Index(value = ["isFavorite"]),
         Index(value = ["lastWatchedAt"]),
+        Index(value = ["tvgId"]),
+        Index(value = ["matchedGuideChannelId"]),
     ],
 )
 data class ChannelEntity(
@@ -36,6 +38,9 @@ data class ChannelEntity(
     val sortOrder: Int,
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long = 0L,
+    val manualGuideChannelId: String = "",
+    val matchedGuidePlaylistId: Long = 0L,
+    val matchedGuideChannelId: String = "",
 )
 
 data class ChannelGroupSummary(
@@ -52,4 +57,16 @@ data class ChannelUserStateSnapshot(
     val streamUrl: String,
     val isFavorite: Boolean,
     val lastWatchedAt: Long,
+    val manualGuideChannelId: String = "",
+)
+
+data class ChannelMatchCandidate(
+    val id: Long,
+    val playlistId: Long,
+    val tvgId: String,
+    val tvgName: String,
+    val name: String,
+    val manualGuideChannelId: String,
+    val matchedGuidePlaylistId: Long,
+    val matchedGuideChannelId: String,
 )

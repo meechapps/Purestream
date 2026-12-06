@@ -3,6 +3,7 @@
 
     <!-- Bottom Navigation Tabs -->
     <string name="nav_live_tv">Live TV</string>
+    <string name="nav_guide">Guide</string>
     <string name="nav_movies_series">Movies &amp; Series</string>
     <string name="nav_settings">Settings</string>
 
@@ -22,6 +23,9 @@
     <string name="settings_playback_title">Playback</string>
     <string name="settings_playback_default_ua">Standard User-Agent</string>
     <string name="settings_playback_summary">Buffer: %1$s • %2$s</string>
+    <string name="settings_guide_title">TV Guide</string>
+    <string name="settings_guide_summary">Shift: %1$s • %2$s</string>
+    <string name="settings_guide_programs_count">%1$d programmes</string>
     <string name="settings_about_title">About PureStream</string>
     <string name="settings_about_subtitle">Neutral IPTV &amp; media player. Add your own M3U or Xtream Codes playlists in Playlists above.</string>
 
@@ -39,6 +43,22 @@
     <string name="playback_user_agent_reset">Reset to Default</string>
     <string name="playback_settings_saved">Playback settings saved.</string>
 
+    <!-- Guide Settings Screen -->
+    <string name="guide_settings_title">TV Guide Settings</string>
+    <string name="guide_shift_title">Guide Time Shift</string>
+    <string name="guide_shift_subtitle">Adjust by -12 to +12 hours if your provider\'s XMLTV times are offset.</string>
+    <string name="guide_shift_zero">0 hours (No shift)</string>
+    <string name="guide_shift_positive">+%1$d hours</string>
+    <string name="guide_shift_negative">%1$d hours</string>
+    <string name="guide_shift_reset">Reset to 0h</string>
+    <string name="guide_sync_title">Guide Refresh</string>
+    <string name="guide_sync_subtitle">PureStream automatically refreshes guides in the background every 12 hours.</string>
+    <string name="guide_refresh_button">Refresh guide</string>
+    <string name="guide_refreshing_label">Refreshing TV guide…</string>
+    <string name="guide_sync_counts">%1$d channels • %2$d programmes</string>
+    <string name="guide_last_updated">Last updated: %1$s</string>
+    <string name="guide_never_updated">Guide not imported yet</string>
+
     <!-- Playlists Screen -->
     <string name="playlists_title">Playlists</string>
     <string name="playlists_add">Add Playlist</string>
@@ -51,6 +71,14 @@
     <string name="playlists_field_server_url">Server URL (e.g. http://host:8080)</string>
     <string name="playlists_field_username">Username</string>
     <string name="playlists_field_password">Password</string>
+    <string name="playlists_field_custom_epg_url">TV Guide XMLTV URL (optional)</string>
+    <string name="playlists_edit_epg_title">TV Guide (XMLTV) URL</string>
+    <string name="playlists_edit_epg_subtitle">Enter a .xml or .xml.gz URL to override the auto-discovered guide source, or leave blank to use auto-discovery.</string>
+    <string name="playlists_epg_action">TV Guide URL</string>
+    <string name="playlists_epg_custom_badge">Custom Guide</string>
+    <string name="playlists_epg_auto_badge">Auto Guide</string>
+    <string name="playlists_epg_none_badge">No Guide URL</string>
+    <string name="playlists_epg_programs_meta">Guide: %1$d programmes</string>
     <string name="playlists_tap_to_refresh">Tap card to refresh</string>
     <string name="playlists_importing">Importing playlist…</string>
     <string name="playlists_rename_title">Rename Playlist</string>
@@ -75,6 +103,31 @@
     <string name="live_channels_count">%1$d channels</string>
     <string name="live_add_favorite">Add to favorites</string>
     <string name="live_remove_favorite">Remove from favorites</string>
+    <string name="live_channel_menu">Channel options</string>
+    <string name="live_now_prefix">Now: %1$s</string>
+    <string name="live_next_prefix">Next: %1$s</string>
+
+    <!-- TV Guide (EPG) Screen & Match Picker -->
+    <string name="guide_title">TV Guide</string>
+    <string name="guide_empty_no_channels_title">No Channels Yet</string>
+    <string name="guide_empty_no_channels_subtitle">Add a playlist in Settings &gt; Playlists to load your channels and TV guide.</string>
+    <string name="guide_empty_no_data_banner">No TV guide programmes loaded yet. Add an XMLTV URL in Playlists or tap Refresh guide.</string>
+    <string name="guide_search_hint">Search channels in guide…</string>
+    <string name="guide_filter_matched_only">With guide</string>
+    <string name="guide_jump_to_now">Jump to now</string>
+    <string name="guide_now_badge">NOW</string>
+    <string name="guide_no_program_info">No program info</string>
+    <string name="guide_no_program_description">No description provided for this programme.</string>
+    <string name="guide_watch_channel">Watch</string>
+    <string name="guide_fix_match">Fix TV Guide match</string>
+    <string name="guide_match_dialog_title">Match TV Guide Channel</string>
+    <string name="guide_match_current">Current: %1$s</string>
+    <string name="guide_match_unmatched">Not matched</string>
+    <string name="guide_match_search_hint">Search XMLTV channels…</string>
+    <string name="guide_match_auto">Use Auto-Match</string>
+    <string name="guide_match_empty">No imported guide channels match your search.</string>
+    <string name="guide_prev_window">Earlier</string>
+    <string name="guide_next_window">Later</string>
 
     <!-- Player Screen -->
     <string name="player_channel_list">Channels</string>
@@ -113,4 +166,36 @@
     <string name="shortcut_open_guide_long">Open Guide</string>
     <string name="shortcut_favorites_short">Favorites</string>
     <string name="shortcut_favorites_long">Open Favorites</string>
+
+    <!-- Settings > Assistant -->
+    <string name="settings_assistant_title">Assistant</string>
+    <string name="settings_assistant_enabled_summary">On • Chat and voice assistant button shown</string>
+    <string name="settings_assistant_disabled_summary">Off • Assistant button hidden across screens</string>
+
+    <!-- AI Assistant (Stage 3) -->
+    <string name="assistant_fab_description">Open Assistant</string>
+    <string name="assistant_title">PureStream Assistant</string>
+    <string name="assistant_subtitle">Live TV &amp; Guide Search</string>
+    <string name="assistant_clear_chat">Clear chat</string>
+    <string name="assistant_disclosure_title">Assistant Privacy Notice</string>
+    <string name="assistant_disclosure_message">To answer requests, your search text and matching channel or programme titles are sent to Google\'s AI. Playlist URLs, stream URLs, XMLTV URLs, usernames, and passwords are never shared.</string>
+    <string name="assistant_disclosure_continue">Got it, continue</string>
+    <string name="assistant_welcome_message">Ask me to find a Live TV channel, check what\'s on the TV guide, play a station, or manage your favorites.</string>
+    <string name="assistant_input_hint">Ask about Live TV or TV Guide…</string>
+    <string name="assistant_send">Send</string>
+    <string name="assistant_mic_start">Speak request</string>
+    <string name="assistant_mic_stop">Stop listening</string>
+    <string name="assistant_listening">Listening…</string>
+    <string name="assistant_mic_permission_denied">Microphone permission is needed for voice input. You can still type your request.</string>
+    <string name="assistant_mic_unavailable">Voice recognition is not available on this device.</string>
+    <string name="assistant_error_no_internet">No network connection. Live TV and playlists still work offline, and you can try again when online.</string>
+    <string name="assistant_error_quota">Assistant quota exceeded right now. Please try again in a moment.</string>
+    <string name="assistant_error_timeout">The assistant took too long to respond. Please try again.</string>
+    <string name="assistant_error_app_check">App Check token verification failed. Check that your debug token is registered in Firebase Console and try again.</string>
+    <string name="assistant_error_api_not_enabled">Firebase AI Logic is not enabled for this Firebase project. Enable it in the Firebase Console and try again.</string>
+    <string name="assistant_error_model_not_found">The configured Gemini model was not found or is not available for this project.</string>
+    <string name="assistant_error_permission_denied">Permission denied by Firebase AI Logic. Check your Firebase project connection and permissions.</string>
+    <string name="assistant_error_generic">Something went wrong with the assistant. Tap Show details for more information.</string>
+    <string name="assistant_error_show_details">Show details</string>
+    <string name="assistant_error_hide_details">Hide details</string>
 </resources>

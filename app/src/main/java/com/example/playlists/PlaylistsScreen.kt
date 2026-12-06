@@ -25,10 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,8 +81,13 @@ fun PlaylistsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
-    var playlistToRename by remember { mutableStateOf<PlaylistEntity?>(null) }
-    var playlistToDelete by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var playlistToRenameId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var playlistToEditEpgId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var playlistToDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val playlistToRename = uiState.playlists.firstOrNull { it.id == playlistToRenameId }
+    val playlistToEditEpg = uiState.playlists.firstOrNull { it.id == playlistToEditEpgId }
+    val playlistToDelete = uiState.playlists.firstOrNull { it.id == playlistToDeleteId }
 
     Scaffold(
         modifier = modifier
@@ -144,8 +152,9 @@ fun PlaylistsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (uiState.importStatus.isImporting) {
+            if (uiState.importStatus.isImporting || uiState.guideSyncStatus.isSyncing) {
                 LinearProgressIndicator(
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -156,12 +165,14 @@ fun PlaylistsScreen(
             }
 
             val globalError = uiState.importStatus.lastErrorMessage
+                ?: uiState.guideSyncStatus.lastErrorMessage
             if (globalError != null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 680.dp)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .testTag("playlists_error_banner"),
                 ) {
@@ -250,8 +261,8 @@ fun PlaylistsScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = 20.dp,
+                        end = 20.dp,
                         top = 12.dp,
                         bottom = 88.dp,
                     ),
@@ -262,17 +273,26 @@ fun PlaylistsScreen(
                         key = { it.id },
                     ) { playlist ->
                         val isRefreshing = playlist.id in uiState.importStatus.activePlaylistIds
-                        PlaylistCard(
-                            playlist = playlist,
-                            isRefreshing = isRefreshing,
-                            onRefreshClick = {
-                                if (!isRefreshing) {
-                                    viewModel.refreshPlaylist(playlist.id)
-                                }
-                            },
-                            onRenameClick = { playlistToRename = playlist },
-                            onDeleteClick = { playlistToDelete = playlist },
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PlaylistCard(
+                                playlist = playlist,
+                                isRefreshing = isRefreshing,
+                                onRefreshClick = {
+                                    if (!isRefreshing) {
+                                        viewModel.refreshPlaylist(playlist.id)
+                                    }
+                                },
+                                onEditEpgClick = { playlistToEditEpgId = playlist.id },
+                                onRenameClick = { playlistToRenameId = playlist.id },
+                                onDeleteClick = { playlistToDeleteId = playlist.id },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 680.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -282,18 +302,34 @@ fun PlaylistsScreen(
     if (showAddDialog) {
         AddPlaylistDialog(
             onDismiss = { showAddDialog = false },
-            onAddM3u = { name, url ->
+            onAddM3u = { name, url, customEpg ->
                 showAddDialog = false
-                viewModel.addM3uPlaylist(name = name, url = url)
+                viewModel.addM3uPlaylist(
+                    name = name,
+                    url = url,
+                    customEpgUrl = customEpg,
+                )
             },
-            onAddXtream = { name, server, user, pass ->
+            onAddXtream = { name, server, user, pass, customEpg ->
                 showAddDialog = false
                 viewModel.addXtreamPlaylist(
                     name = name,
                     serverUrl = server,
                     username = user,
                     password = pass,
+                    customEpgUrl = customEpg,
                 )
+            },
+        )
+    }
+
+    playlistToEditEpg?.let { target ->
+        EditGuideUrlDialog(
+            playlist = target,
+            onDismiss = { playlistToEditEpgId = null },
+            onConfirm = { newCustomEpgUrl ->
+                viewModel.updateCustomEpgUrl(target.id, newCustomEpgUrl)
+                playlistToEditEpgId = null
             },
         )
     }
@@ -301,17 +337,17 @@ fun PlaylistsScreen(
     playlistToRename?.let { target ->
         RenamePlaylistDialog(
             currentName = target.name,
-            onDismiss = { playlistToRename = null },
+            onDismiss = { playlistToRenameId = null },
             onConfirm = { newName ->
                 viewModel.renamePlaylist(target.id, newName)
-                playlistToRename = null
+                playlistToRenameId = null
             },
         )
     }
 
     playlistToDelete?.let { target ->
         AlertDialog(
-            onDismissRequest = { playlistToDelete = null },
+            onDismissRequest = { playlistToDeleteId = null },
             title = { Text(stringResource(R.string.playlists_delete_title)) },
             text = {
                 Text(stringResource(R.string.playlists_delete_message, target.name))
@@ -320,15 +356,20 @@ fun PlaylistsScreen(
                 Button(
                     onClick = {
                         viewModel.deletePlaylist(target.id)
-                        playlistToDelete = null
+                        playlistToDeleteId = null
                     },
-                    modifier = Modifier.testTag("playlist_confirm_delete_button"),
+                    modifier = Modifier
+                        .tvFocusStyle(RoundedCornerShape(50))
+                        .testTag("playlist_confirm_delete_button"),
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { playlistToDelete = null }) {
+                TextButton(
+                    onClick = { playlistToDeleteId = null },
+                    modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -341,8 +382,10 @@ private fun PlaylistCard(
     playlist: PlaylistEntity,
     isRefreshing: Boolean,
     onRefreshClick: () -> Unit,
+    onEditEpgClick: () -> Unit,
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val typeLabel = if (playlist.type == PlaylistType.XTREAM.name) {
         stringResource(R.string.playlists_type_xtream)
@@ -359,13 +402,19 @@ private fun PlaylistCard(
         }
     }
 
+    val guideBadge = when {
+        playlist.customEpgUrl.isNotBlank() -> stringResource(R.string.playlists_epg_custom_badge)
+        playlist.autoEpgUrl.isNotBlank() -> stringResource(R.string.playlists_epg_auto_badge)
+        else -> stringResource(R.string.playlists_epg_none_badge)
+    }
+
     val cardShape = RoundedCornerShape(18.dp)
     Surface(
         onClick = onRefreshClick,
         shape = cardShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .tvFocusStyle(shape = cardShape)
             .testTag("playlist_card_${playlist.id}"),
@@ -413,6 +462,43 @@ private fun PlaylistCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (playlist.effectiveEpgUrl.isNotBlank()) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        ) {
+                            Text(
+                                text = guideBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (playlist.effectiveEpgUrl.isNotBlank()) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (playlist.epgProgramCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.playlists_epg_programs_meta,
+                                    playlist.epgProgramCount,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
                 }
 
                 if (isRefreshing) {
@@ -428,7 +514,21 @@ private fun PlaylistCard(
                         imageVector = Icons.Outlined.Refresh,
                         contentDescription = stringResource(R.string.playlists_tap_to_refresh),
                         tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(horizontal = 8.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = onEditEpgClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .tvFocusStyle(shape = CircleShape)
+                        .testTag("playlist_epg_${playlist.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarMonth,
+                        contentDescription = stringResource(R.string.playlists_epg_action),
+                        tint = MaterialTheme.colorScheme.tertiary,
                     )
                 }
 
@@ -468,6 +568,13 @@ private fun PlaylistCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
+            } else if (playlist.epgLastError != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = playlist.epgLastError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             } else {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -482,6 +589,93 @@ private fun PlaylistCard(
             }
         }
     }
+}
+
+@Composable
+private fun EditGuideUrlDialog(
+    playlist: PlaylistEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var epgUrl by rememberSaveable(playlist.id, playlist.customEpgUrl) {
+        mutableStateOf(playlist.customEpgUrl)
+    }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    val fieldShape = RoundedCornerShape(14.dp)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.playlists_edit_epg_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.playlists_edit_epg_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = epgUrl,
+                    onValueChange = {
+                        epgUrl = it
+                        validationError = null
+                    },
+                    label = { Text(stringResource(R.string.playlists_field_custom_epg_url)) },
+                    placeholder = {
+                        Text(
+                            text = if (playlist.autoEpgUrl.isNotBlank()) {
+                                stringResource(R.string.playlists_epg_auto_badge)
+                            } else {
+                                "https://.../guide.xml.gz"
+                            },
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    shape = fieldShape,
+                    colors = pureStreamTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
+                        .testTag("playlist_edit_epg_input"),
+                )
+                if (validationError != null) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = epgUrl.trim()
+                    if (trimmed.isNotEmpty() &&
+                        !trimmed.startsWith("http://", ignoreCase = true) &&
+                        !trimmed.startsWith("https://", ignoreCase = true)
+                    ) {
+                        validationError = "TV Guide URL must start with http:// or https://"
+                        return@Button
+                    }
+                    onConfirm(trimmed)
+                },
+                modifier = Modifier
+                    .tvFocusStyle(RoundedCornerShape(50))
+                    .testTag("playlist_edit_epg_save_button"),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable

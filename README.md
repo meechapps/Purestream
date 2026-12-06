@@ -36,14 +36,15 @@ All features live under `com.example` in separate packages with clear boundaries
 - `addons` — Stremio-style addon URL management (`manifest.json`, catalogs, details, streams)
 - `settings` — App settings, playlist/addon management, backup/restore
 - `player` — Media3 ExoPlayer playback, channel zapping, audio/subtitle track selection
-- `navigation` — Top-level adaptive app shell and routes (`Live TV`, `Movies & Series`, `Settings`)
+- `navigation` — Top-level adaptive app shell and routes (`Live TV`, `Guide`, `Movies & Series`, `Settings`)
 - `ui.theme` & `ui.components` — Material 3 theme, typography, colors, and reusable UI components
 
 ## Planned Roadmap (Built in Stages)
 
-1. **Playlists & Channel Browsing (Done)**: M3U/M3U8 URL import, Xtream Codes login, multiple playlists, Room storage, groups, search, and channel detail view.
-2. **Playback**: Media3 ExoPlayer, channel zapping, audio and subtitle track selection.
-3. **TV Guide (EPG)**: XMLTV import, EPG grid view, now/next.
-4. **Movies & Series (Stremio-style Addons)**: Paste addon URLs, read `manifest.json`, browse catalogs & details, and play direct-URL streams.
-5. **AI Assistant Integration**: Voice & chat assistant wired to `ToolRegistry` across all implemented stages.
+1. **Playlists & Channel Browsing (Done)**: M3U/M3U8 URL import, Xtream Codes login, multiple playlists, Room storage, groups, search, and channel browsing.
+2. **Playback & Favorites (Done)**: Media3 ExoPlayer (HLS & MPEG-TS fallback), full-screen overlay, audio/subtitle tracks, aspect ratio, channel zapping, Favorites, Recents, User-Agent & buffer settings.
+3. **AI Assistant v1 — Live TV (Done)**: Gemini via Firebase AI Logic + App Check (no raw API key), Live TV tools (`search_channels`, `play_channel`, `add_favorite`, `remove_favorite`, `open_screen`), voice input, tappable channel chips, privacy boundary, and Settings toggle.
+4. **TV Guide (EPG) (Done)**: Auto XMLTV discovery (M3U `url-tvg`/`x-tvg-url`, Xtream `xmltv.php`) and custom XMLTV URLs (.xml and .xml.gz), streaming XmlPullParser with memory-safe batching into Room and 12h-7d window retention, WorkManager 12h periodic refresh + manual sync, priority channel matching (`tvg-id` exact/case-insensitive > normalized channel name > manual fix match dialog), timezone offset handling & Settings > Guide manual time shift (-12h..+12h), full Guide grid screen with synchronized horizontal/vertical scrolling, Now indicator line, Jump to now button, program details sheet with Watch action, Now/Next progress bars in channel list and player overlay, and AI assistant tools `search_guide` and `whats_on_now`.
+5. **Movies & Series (Stremio-style Addons)**: Paste addon URLs, read `manifest.json`, browse catalogs & details, and play direct-URL streams.
 6. **Later**: Catch-up, recording, reminders, backup/restore, Picture-in-Picture.
+

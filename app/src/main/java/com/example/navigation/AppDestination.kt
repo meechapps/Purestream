@@ -3,9 +3,11 @@ package com.example.navigation
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Settings
@@ -14,10 +16,12 @@ import com.example.R
 import com.example.live.data.ALL_CHANNELS_GROUP_KEY
 
 const val ROUTE_LIVE = "live"
+const val ROUTE_GUIDE = "guide"
 const val ROUTE_VOD = "vod"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PLAYLISTS = "playlists"
 const val ROUTE_PLAYBACK_SETTINGS = "playback_settings"
+const val ROUTE_GUIDE_SETTINGS = "guide_settings"
 const val ROUTE_PLAYER = "player/{channelId}?groupKey={groupKey}"
 
 fun playerRoute(
@@ -38,6 +42,13 @@ enum class TopLevelDestination(
         selectedIcon = Icons.Filled.LiveTv,
         unselectedIcon = Icons.Outlined.LiveTv,
         testTag = "nav_tab_live",
+    ),
+    GUIDE(
+        route = ROUTE_GUIDE,
+        labelResId = R.string.nav_guide,
+        selectedIcon = Icons.Filled.CalendarMonth,
+        unselectedIcon = Icons.Outlined.CalendarMonth,
+        testTag = "nav_tab_guide",
     ),
     VOD(
         route = ROUTE_VOD,

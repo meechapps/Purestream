@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,10 +38,13 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,7 +58,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,12 +77,16 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.database.ChannelEntity
 import com.example.core.database.ChannelGroupSummary
+import com.example.guide.ChannelMatchDialog
+import com.example.guide.data.ChannelNowNext
 import com.example.live.data.ALL_CHANNELS_GROUP_KEY
 import com.example.live.data.FAVORITES_GROUP_KEY
 import com.example.live.data.RECENTS_GROUP_KEY
+import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun LiveScreen(
@@ -81,6 +96,7 @@ fun LiveScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val adaptiveInfo = LocalAdaptiveLayoutInfo.current
 
     Column(
         modifier = modifier
@@ -140,74 +156,89 @@ fun LiveScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                val isTwoPane = maxWidth >= 600.dp
+            val isTwoPane = adaptiveInfo.isWideScreen
 
-                if (isTwoPane) {
-                    LaunchedEffect(uiState.totalChannelCount, uiState.pageState.selectedGroupKey) {
-                        if (uiState.pageState.selectedGroupKey == null && uiState.totalChannelCount > 0) {
-                            viewModel.selectGroup(ALL_CHANNELS_GROUP_KEY)
-                        }
+            if (isTwoPane) {
+                LaunchedEffect(uiState.totalChannelCount, uiState.pageState.selectedGroupKey) {
+                    if (uiState.pageState.selectedGroupKey == null && uiState.totalChannelCount > 0) {
+                        viewModel.selectGroup(ALL_CHANNELS_GROUP_KEY)
                     }
+                }
 
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        GroupListPane(
-                            groups = uiState.filteredGroups,
-                            totalChannelCount = uiState.totalChannelCount,
-                            favoriteCount = uiState.favoriteCount,
-                            recentCount = uiState.recentCount,
-                            selectedGroupKey = uiState.pageState.selectedGroupKey,
-                            searchQuery = uiState.groupSearchQuery,
-                            onSearchQueryChange = viewModel::onGroupSearchChanged,
-                            onSelectGroup = viewModel::selectGroup,
+                val leftColumnWidth = if (adaptiveInfo.isExpandedWidth) 268.dp else 224.dp
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    GroupListPane(
+                        groups = uiState.filteredGroups,
+                        totalChannelCount = uiState.totalChannelCount,
+                        favoriteCount = uiState.favoriteCount,
+                        recentCount = uiState.recentCount,
+                        selectedGroupKey = uiState.pageState.selectedGroupKey,
+                        searchQuery = uiState.groupSearchQuery,
+                        initialScrollIndex = viewModel.savedGroupScrollIndex,
+                        initialScrollOffset = viewModel.savedGroupScrollOffset,
+                        onSaveScrollPosition = viewModel::saveGroupScrollPosition,
+                        onSearchQueryChange = viewModel::onGroupSearchChanged,
+                        onSelectGroup = viewModel::selectGroup,
+                        modifier = Modifier
+                            .width(leftColumnWidth)
+                            .fillMaxHeight(),
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    )
+
+                    val activeGroupKey = uiState.pageState.selectedGroupKey
+                    if (activeGroupKey != null) {
+                        ChannelListPane(
+                            pageState = uiState.pageState,
+                            nowNextByChannelId = uiState.nowNextByChannelId,
+                            currentTimeMs = uiState.currentTimeMs,
+                            showBackButton = false,
+                            initialScrollIndex = viewModel.savedChannelScrollIndex,
+                            initialScrollOffset = viewModel.savedChannelScrollOffset,
+                            onSaveScrollPosition = viewModel::saveChannelScrollPosition,
+                            onBackClick = {},
+                            onSearchQueryChange = viewModel::onChannelSearchChanged,
+                            onChannelClick = { channelId ->
+                                onChannelClick(channelId, activeGroupKey)
+                            },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onFixGuideMatch = viewModel::openMatchPicker,
+                            onLoadMore = viewModel::loadNextPage,
                             modifier = Modifier
-                                .widthIn(min = 240.dp, max = 340.dp)
+                                .weight(1f)
                                 .fillMaxHeight(),
                         )
-
+                    } else {
                         Box(
                             modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                        )
-
-                        val activeGroupKey = uiState.pageState.selectedGroupKey
-                        if (activeGroupKey != null) {
-                            ChannelListPane(
-                                pageState = uiState.pageState,
-                                showBackButton = false,
-                                onBackClick = {},
-                                onSearchQueryChange = viewModel::onChannelSearchChanged,
-                                onChannelClick = { channelId ->
-                                    onChannelClick(channelId, activeGroupKey)
-                                },
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onLoadMore = viewModel::loadNextPage,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.live_select_group_prompt),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.live_select_group_prompt),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
-                } else {
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
                     val selectedGroupKey = uiState.pageState.selectedGroupKey
                     if (selectedGroupKey == null) {
                         GroupListPane(
@@ -217,6 +248,9 @@ fun LiveScreen(
                             recentCount = uiState.recentCount,
                             selectedGroupKey = null,
                             searchQuery = uiState.groupSearchQuery,
+                            initialScrollIndex = viewModel.savedGroupScrollIndex,
+                            initialScrollOffset = viewModel.savedGroupScrollOffset,
+                            onSaveScrollPosition = viewModel::saveGroupScrollPosition,
                             onSearchQueryChange = viewModel::onGroupSearchChanged,
                             onSelectGroup = viewModel::selectGroup,
                             modifier = Modifier.fillMaxSize(),
@@ -227,13 +261,19 @@ fun LiveScreen(
                         }
                         ChannelListPane(
                             pageState = uiState.pageState,
+                            nowNextByChannelId = uiState.nowNextByChannelId,
+                            currentTimeMs = uiState.currentTimeMs,
                             showBackButton = true,
+                            initialScrollIndex = viewModel.savedChannelScrollIndex,
+                            initialScrollOffset = viewModel.savedChannelScrollOffset,
+                            onSaveScrollPosition = viewModel::saveChannelScrollPosition,
                             onBackClick = viewModel::clearSelectedGroup,
                             onSearchQueryChange = viewModel::onChannelSearchChanged,
                             onChannelClick = { channelId ->
                                 onChannelClick(channelId, selectedGroupKey)
                             },
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onFixGuideMatch = viewModel::openMatchPicker,
                             onLoadMore = viewModel::loadNextPage,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -241,6 +281,22 @@ fun LiveScreen(
                 }
             }
         }
+    }
+
+    val matchTarget = uiState.matchTargetChannel
+    if (matchTarget != null) {
+        ChannelMatchDialog(
+            channel = matchTarget,
+            candidates = uiState.matchCandidates,
+            onSearchQueryChange = viewModel::searchGuideChannels,
+            onSelectGuideChannel = { guideChannel ->
+                viewModel.selectManualGuideMatch(matchTarget.id, guideChannel)
+            },
+            onResetToAuto = {
+                viewModel.selectManualGuideMatch(matchTarget.id, null)
+            },
+            onDismiss = viewModel::dismissMatchPicker,
+        )
     }
 }
 
@@ -268,31 +324,37 @@ private fun LiveEmptyState(
                 modifier = Modifier.padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (isImporting) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp),
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.playlists_importing),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                } else {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(brush = PureStreamThemeTokens.colors.cardAccentGradient),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.LiveTv,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(34.dp),
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = stringResource(R.string.live_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = if (isImporting) {
+                        stringResource(R.string.playlists_importing)
+                    } else {
+                        stringResource(R.string.live_empty_title)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 12.dp),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                } else {
                     Text(
                         text = stringResource(R.string.live_empty_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
@@ -302,6 +364,7 @@ private fun LiveEmptyState(
                     Button(
                         onClick = onNavigateToPlaylists,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .tvFocusStyle(RoundedCornerShape(50))
                             .testTag("live_go_to_playlists_button"),
                     ) {
@@ -321,6 +384,9 @@ private fun GroupListPane(
     recentCount: Int,
     selectedGroupKey: String?,
     searchQuery: String,
+    initialScrollIndex: Int,
+    initialScrollOffset: Int,
+    onSaveScrollPosition: (Int, Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -335,6 +401,19 @@ private fun GroupListPane(
         recentsLabel.contains(searchQuery.trim(), ignoreCase = true)
     val showAllChannels = searchQuery.isBlank() && totalChannelCount > 0
 
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset,
+    )
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                onSaveScrollPosition(index, offset)
+            }
+    }
+
     Column(modifier = modifier) {
         SearchBox(
             query = searchQuery,
@@ -343,7 +422,7 @@ private fun GroupListPane(
             testTag = "live_group_search_input",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         )
 
         if (!showFavorites && !showRecents && !showAllChannels && groups.isEmpty()) {
@@ -361,8 +440,9 @@ private fun GroupListPane(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 84.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (showFavorites) {
@@ -459,7 +539,7 @@ private fun GroupRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -472,7 +552,7 @@ private fun GroupRow(
                 },
                 modifier = Modifier.size(22.dp),
             )
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -511,20 +591,39 @@ private fun GroupRow(
 @Composable
 private fun ChannelListPane(
     pageState: LiveChannelsPageState,
+    nowNextByChannelId: Map<Long, ChannelNowNext>,
+    currentTimeMs: Long,
     showBackButton: Boolean,
+    initialScrollIndex: Int,
+    initialScrollOffset: Int,
+    onSaveScrollPosition: (Int, Int) -> Unit,
     onBackClick: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChannelClick: (Long) -> Unit,
     onToggleFavorite: (Long) -> Unit,
+    onFixGuideMatch: (ChannelEntity) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset,
+    )
+
+    LaunchedEffect(gridState, pageState.channels.isNotEmpty()) {
+        if (pageState.channels.isNotEmpty()) {
+            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                .distinctUntilChanged()
+                .collect { (index, offset) ->
+                    onSaveScrollPosition(index, offset)
+                }
+        }
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val totalLoaded = listState.layoutInfo.totalItemsCount
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val totalLoaded = gridState.layoutInfo.totalItemsCount
             totalLoaded > 0 && lastVisible >= totalLoaded - 25
         }
     }
@@ -546,115 +645,182 @@ private fun ChannelListPane(
         pageState.selectedGroupKey == FAVORITES_GROUP_KEY ||
         pageState.selectedGroupKey == RECENTS_GROUP_KEY
 
-    Column(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(brush = PureStreamThemeTokens.colors.paneHeaderGradient)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showBackButton) {
-                IconButton(
-                    onClick = onBackClick,
+    BoxWithConstraints(modifier = modifier) {
+        val paneWidth = maxWidth
+        val useInlineTopSearch = !showBackButton && paneWidth >= 520.dp
+        val useGridColumns = paneWidth >= 520.dp
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (useInlineTopSearch) {
+                Row(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .tvFocusStyle(shape = CircleShape)
-                        .testTag("live_channels_back_button"),
+                        .fillMaxWidth()
+                        .background(brush = PureStreamThemeTokens.colors.paneHeaderGradient)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                        tint = MaterialTheme.colorScheme.onSurface,
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = groupTitleText,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.live_channels_count, pageState.matchingCount),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    SearchBox(
+                        query = pageState.channelSearchQuery,
+                        placeholder = stringResource(R.string.live_search_channels_hint),
+                        onQueryChange = onSearchQueryChange,
+                        testTag = "live_channel_search_input",
+                        modifier = Modifier.widthIn(min = 220.dp, max = 340.dp),
                     )
                 }
             } else {
-                Spacer(modifier = Modifier.width(8.dp))
-            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(brush = PureStreamThemeTokens.colors.paneHeaderGradient)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBackClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .tvFocusStyle(shape = CircleShape)
+                                .testTag("live_channels_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = groupTitleText,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(R.string.live_channels_count, pageState.matchingCount),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-        }
-
-        SearchBox(
-            query = pageState.channelSearchQuery,
-            placeholder = stringResource(R.string.live_search_channels_hint),
-            onQueryChange = onSearchQueryChange,
-            testTag = "live_channel_search_input",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-
-        if (pageState.isLoadingPage && pageState.channels.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
-        } else if (pageState.channels.isEmpty()) {
-            val emptyMessage = when {
-                pageState.channelSearchQuery.isNotBlank() ->
-                    stringResource(R.string.live_no_matching_channels)
-                pageState.selectedGroupKey == FAVORITES_GROUP_KEY ->
-                    stringResource(R.string.live_no_favorites_yet)
-                pageState.selectedGroupKey == RECENTS_GROUP_KEY ->
-                    stringResource(R.string.live_no_recents_yet)
-                else -> stringResource(R.string.live_no_matching_channels)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = emptyMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = pageState.channels,
-                    key = { it.id },
-                ) { channel ->
-                    ChannelRow(
-                        channel = channel,
-                        showGroupLabel = showGroupSubtitle,
-                        onClick = { onChannelClick(channel.id) },
-                        onToggleFavorite = { onToggleFavorite(channel.id) },
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = groupTitleText,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.live_channels_count, pageState.matchingCount),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
                 }
 
-                if (pageState.isLoadingPage) {
-                    item(key = "loading_more") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center,
+                SearchBox(
+                    query = pageState.channelSearchQuery,
+                    placeholder = stringResource(R.string.live_search_channels_hint),
+                    onQueryChange = onSearchQueryChange,
+                    testTag = "live_channel_search_input",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
+            if (pageState.isLoadingPage && pageState.channels.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            } else if (pageState.channels.isEmpty()) {
+                val emptyMessage = when {
+                    pageState.channelSearchQuery.isNotBlank() ->
+                        stringResource(R.string.live_no_matching_channels)
+                    pageState.selectedGroupKey == FAVORITES_GROUP_KEY ->
+                        stringResource(R.string.live_no_favorites_yet)
+                    pageState.selectedGroupKey == RECENTS_GROUP_KEY ->
+                        stringResource(R.string.live_no_recents_yet)
+                    else -> stringResource(R.string.live_no_matching_channels)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = emptyMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = if (useGridColumns) {
+                        GridCells.Adaptive(minSize = 270.dp)
+                    } else {
+                        GridCells.Fixed(1)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 84.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(
+                        items = pageState.channels,
+                        key = { it.id },
+                    ) { channel ->
+                        val nowNext = nowNextByChannelId[channel.id]
+                        if (useGridColumns) {
+                            ChannelGridCard(
+                                channel = channel,
+                                nowNext = nowNext,
+                                currentTimeMs = currentTimeMs,
+                                showGroupLabel = showGroupSubtitle,
+                                onClick = { onChannelClick(channel.id) },
+                                onToggleFavorite = { onToggleFavorite(channel.id) },
+                                onFixGuideMatch = { onFixGuideMatch(channel) },
+                            )
+                        } else {
+                            ChannelRow(
+                                channel = channel,
+                                nowNext = nowNext,
+                                currentTimeMs = currentTimeMs,
+                                showGroupLabel = showGroupSubtitle,
+                                onClick = { onChannelClick(channel.id) },
+                                onToggleFavorite = { onToggleFavorite(channel.id) },
+                                onFixGuideMatch = { onFixGuideMatch(channel) },
+                            )
+                        }
+                    }
+
+                    if (pageState.isLoadingPage) {
+                        item(
+                            key = "loading_more",
+                            span = { GridItemSpan(maxLineSpan) },
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -666,9 +832,12 @@ private fun ChannelListPane(
 @Composable
 private fun ChannelRow(
     channel: ChannelEntity,
+    nowNext: ChannelNowNext?,
+    currentTimeMs: Long,
     showGroupLabel: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onFixGuideMatch: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     Row(
@@ -710,12 +879,16 @@ private fun ChannelRow(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = channel.groupTitle,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    ChannelNowNextSnippet(
+                        nowNext = nowNext,
+                        currentTimeMs = currentTimeMs,
+                    )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -725,35 +898,238 @@ private fun ChannelRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
+        FavoriteToggleButton(
+            isFavorite = channel.isFavorite,
+            onToggleFavorite = onToggleFavorite,
+            testTag = "channel_favorite_${channel.id}",
+        )
+
+        ChannelOverflowMenuButton(
+            channelId = channel.id,
+            isFavorite = channel.isFavorite,
+            onToggleFavorite = onToggleFavorite,
+            onFixGuideMatch = onFixGuideMatch,
+        )
+    }
+}
+
+@Composable
+private fun ChannelGridCard(
+    channel: ChannelEntity,
+    nowNext: ChannelNowNext?,
+    currentTimeMs: Long,
+    showGroupLabel: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onFixGuideMatch: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = RoundedCornerShape(14.dp))
+                    .testTag("channel_row_${channel.id}"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChannelLogo(
+                        logoUrl = channel.logoUrl,
+                        channelName = channel.name,
+                        modifier = Modifier.size(46.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (showGroupLabel) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = channel.groupTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        ChannelNowNextSnippet(
+                            nowNext = nowNext,
+                            currentTimeMs = currentTimeMs,
+                        )
+                    }
+                }
+            }
+
+            FavoriteToggleButton(
+                isFavorite = channel.isFavorite,
+                onToggleFavorite = onToggleFavorite,
+                testTag = "channel_favorite_${channel.id}",
+            )
+
+            ChannelOverflowMenuButton(
+                channelId = channel.id,
+                isFavorite = channel.isFavorite,
+                onToggleFavorite = onToggleFavorite,
+                onFixGuideMatch = onFixGuideMatch,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelNowNextSnippet(
+    nowNext: ChannelNowNext?,
+    currentTimeMs: Long,
+) {
+    val now = nowNext?.now
+    val next = nowNext?.next
+    if (now == null && next == null) return
+
+    Spacer(modifier = Modifier.height(4.dp))
+    if (now != null) {
+        Text(
+            text = stringResource(R.string.live_now_prefix, now.title),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        LinearProgressIndicator(
+            progress = { now.progressFraction(currentTimeMs) },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(50)),
+        )
+    }
+    if (next != null) {
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.live_next_prefix, next.title),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ChannelOverflowMenuButton(
+    channelId: Long,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onFixGuideMatch: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
         IconButton(
-            onClick = onToggleFavorite,
+            onClick = { expanded = true },
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .tvFocusStyle(shape = CircleShape)
-                .testTag("channel_favorite_${channel.id}"),
+                .testTag("channel_menu_$channelId"),
         ) {
             Icon(
-                imageVector = if (channel.isFavorite) {
-                    Icons.Filled.Favorite
-                } else {
-                    Icons.Outlined.FavoriteBorder
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = stringResource(R.string.live_channel_menu),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.guide_fix_match)) },
+                onClick = {
+                    expanded = false
+                    onFixGuideMatch()
                 },
-                contentDescription = stringResource(
-                    if (channel.isFavorite) {
-                        R.string.live_remove_favorite
-                    } else {
-                        R.string.live_add_favorite
-                    },
-                ),
-                tint = if (channel.isFavorite) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                modifier = Modifier.testTag("channel_menu_fix_match_$channelId"),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (isFavorite) {
+                                R.string.live_remove_favorite
+                            } else {
+                                R.string.live_add_favorite
+                            },
+                        ),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onToggleFavorite()
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun FavoriteToggleButton(
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    testTag: String,
+) {
+    IconButton(
+        onClick = onToggleFavorite,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .tvFocusStyle(shape = CircleShape)
+            .testTag(testTag),
+    ) {
+        Icon(
+            imageVector = if (isFavorite) {
+                Icons.Filled.Favorite
+            } else {
+                Icons.Outlined.FavoriteBorder
+            },
+            contentDescription = stringResource(
+                if (isFavorite) {
+                    R.string.live_remove_favorite
+                } else {
+                    R.string.live_add_favorite
+                },
+            ),
+            tint = if (isFavorite) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
     }
 }
 
@@ -800,7 +1176,13 @@ private fun SearchBox(
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        placeholder = { Text(placeholder) },
+        placeholder = {
+            Text(
+                text = placeholder,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Outlined.Search,

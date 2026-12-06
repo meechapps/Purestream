@@ -114,15 +114,13 @@ class CommandRouter(
     private fun executeOpenScreen(command: AppCommand.OpenScreen): CommandResult {
         return when (command.screen) {
             AppScreenTarget.LIVE,
+            AppScreenTarget.GUIDE,
             AppScreenTarget.VOD,
             AppScreenTarget.SETTINGS,
             AppScreenTarget.PLAYLISTS -> {
                 val action = CommandAction.NavigateToScreen(command.screen)
                 _pendingAction.value = action
                 CommandResult.Executed(action = action)
-            }
-            AppScreenTarget.GUIDE -> {
-                CommandResult.Unavailable("TV Guide is not available yet.")
             }
             AppScreenTarget.FAVORITES -> {
                 val action = CommandAction.NavigateToScreen(AppScreenTarget.FAVORITES)

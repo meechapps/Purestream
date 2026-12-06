@@ -44,8 +44,14 @@ import com.example.ui.theme.tvFocusStyle
 @Composable
 fun AddPlaylistDialog(
     onDismiss: () -> Unit,
-    onAddM3u: (name: String, url: String) -> Unit,
-    onAddXtream: (name: String, serverUrl: String, username: String, password: String) -> Unit,
+    onAddM3u: (name: String, url: String, customEpgUrl: String) -> Unit,
+    onAddXtream: (
+        name: String,
+        serverUrl: String,
+        username: String,
+        password: String,
+        customEpgUrl: String,
+    ) -> Unit,
 ) {
     var selectedType by rememberSaveable { mutableStateOf(PlaylistType.M3U) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -53,6 +59,7 @@ fun AddPlaylistDialog(
     var serverUrl by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var customEpgUrl by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -220,6 +227,23 @@ fun AddPlaylistDialog(
                     )
                 }
 
+                OutlinedTextField(
+                    value = customEpgUrl,
+                    onValueChange = {
+                        customEpgUrl = it
+                        validationError = null
+                    },
+                    label = { Text(stringResource(R.string.playlists_field_custom_epg_url)) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
+                        .testTag("playlist_custom_epg_input"),
+                )
+
                 if (validationError != null) {
                     Text(
                         text = validationError.orEmpty(),
@@ -233,6 +257,7 @@ fun AddPlaylistDialog(
             Button(
                 onClick = {
                     val trimmedName = name.trim()
+                    val trimmedEpg = customEpgUrl.trim()
                     if (trimmedName.isBlank()) {
                         validationError = "Please enter a playlist name."
                         return@Button
@@ -243,7 +268,7 @@ fun AddPlaylistDialog(
                             validationError = "Please enter an M3U or M3U8 URL."
                             return@Button
                         }
-                        onAddM3u(trimmedName, trimmedUrl)
+                        onAddM3u(trimmedName, trimmedUrl, trimmedEpg)
                     } else {
                         val trimmedServer = serverUrl.trim()
                         val trimmedUser = username.trim()
@@ -252,7 +277,7 @@ fun AddPlaylistDialog(
                             validationError = "Server URL, username, and password are all required."
                             return@Button
                         }
-                        onAddXtream(trimmedName, trimmedServer, trimmedUser, trimmedPass)
+                        onAddXtream(trimmedName, trimmedServer, trimmedUser, trimmedPass, trimmedEpg)
                     }
                 },
                 modifier = Modifier

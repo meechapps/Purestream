@@ -225,12 +225,94 @@ interface ChannelDao {
 
     @Query(
         """
-        SELECT streamUrl, isFavorite, lastWatchedAt
+        SELECT streamUrl, isFavorite, lastWatchedAt, manualGuideChannelId
         FROM channels
-        WHERE playlistId = :playlistId AND (isFavorite = 1 OR lastWatchedAt > 0)
+        WHERE playlistId = :playlistId
+          AND (isFavorite = 1 OR lastWatchedAt > 0 OR manualGuideChannelId != '')
         """,
     )
     suspend fun getSavedUserStatesForPlaylist(playlistId: Long): List<ChannelUserStateSnapshot>
+
+    @Query(
+        """
+        SELECT id, playlistId, tvgId, tvgName, name, manualGuideChannelId, matchedGuidePlaylistId, matchedGuideChannelId
+        FROM channels
+        ORDER BY id ASC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun getChannelsForMatchingPage(limit: Int, offset: Int): List<ChannelMatchCandidate>
+
+    @Query(
+        """
+        UPDATE channels
+        SET matchedGuidePlaylistId = :matchedGuidePlaylistId,
+            matchedGuideChannelId = :matchedGuideChannelId
+        WHERE id = :channelId
+        """,
+    )
+    suspend fun updateResolvedGuideMatch(
+        channelId: Long,
+        matchedGuidePlaylistId: Long,
+        matchedGuideChannelId: String,
+    )
+
+    @Query(
+        """
+        UPDATE channels
+        SET manualGuideChannelId = :manualGuideChannelId,
+            matchedGuidePlaylistId = :matchedGuidePlaylistId,
+            matchedGuideChannelId = :matchedGuideChannelId
+        WHERE id = :channelId
+        """,
+    )
+    suspend fun updateManualGuideMatch(
+        channelId: Long,
+        manualGuideChannelId: String,
+        matchedGuidePlaylistId: Long,
+        matchedGuideChannelId: String,
+    )
+
+    @Query(
+        """
+        SELECT * FROM channels
+        WHERE (:query = '' OR name LIKE '%' || :query || '%')
+          AND (:matchedOnly = 0 OR matchedGuideChannelId != '')
+        ORDER BY CASE WHEN matchedGuideChannelId != '' THEN 0 ELSE 1 END, sortOrder ASC, id ASC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun getGuideOrderedChannelsPage(
+        query: String,
+        matchedOnly: Boolean,
+        limit: Int,
+        offset: Int,
+    ): List<ChannelEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM channels
+        WHERE (:query = '' OR name LIKE '%' || :query || '%')
+          AND (:matchedOnly = 0 OR matchedGuideChannelId != '')
+        """,
+    )
+    suspend fun countGuideOrderedChannels(
+        query: String,
+        matchedOnly: Boolean,
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM channels
+        WHERE name LIKE '%' || :query || '%'
+        ORDER BY CASE WHEN matchedGuideChannelId != '' THEN 0 ELSE 1 END, sortOrder ASC, id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun findChannelsByNamePreferringMatched(
+        query: String,
+        limit: Int = 10,
+    ): List<ChannelEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChannels(channels: List<ChannelEntity>)

@@ -64,10 +64,13 @@ fun PlaybackSettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var userAgentInput by rememberSaveable { mutableStateOf(settings.customUserAgent) }
+    var hasEditedUserAgent by rememberSaveable { mutableStateOf(false) }
     var savedBannerVisible by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(settings.customUserAgent) {
-        userAgentInput = settings.customUserAgent
+        if (!hasEditedUserAgent) {
+            userAgentInput = settings.customUserAgent
+        }
     }
 
     val cardShape = RoundedCornerShape(18.dp)
@@ -211,6 +214,7 @@ fun PlaybackSettingsScreen(
                             value = userAgentInput,
                             onValueChange = {
                                 userAgentInput = it
+                                hasEditedUserAgent = true
                                 savedBannerVisible = false
                             },
                             label = { Text(stringResource(R.string.playback_user_agent_label)) },
@@ -233,6 +237,7 @@ fun PlaybackSettingsScreen(
                             Button(
                                 onClick = {
                                     viewModel.setCustomUserAgent(userAgentInput)
+                                    hasEditedUserAgent = false
                                     savedBannerVisible = true
                                 },
                                 modifier = Modifier
@@ -245,6 +250,7 @@ fun PlaybackSettingsScreen(
                                 OutlinedButton(
                                     onClick = {
                                         userAgentInput = ""
+                                        hasEditedUserAgent = false
                                         viewModel.setCustomUserAgent("")
                                         savedBannerVisible = true
                                     },

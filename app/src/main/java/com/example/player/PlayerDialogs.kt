@@ -1,32 +1,53 @@
 package com.example.player
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -34,6 +55,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -42,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.ChannelEntity
 import com.example.live.ChannelLogo
+import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.tvFocusStyle
 
 @Composable
@@ -82,7 +107,10 @@ fun AudioTrackPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+            ) {
                 Text(stringResource(R.string.action_close))
             }
         },
@@ -129,7 +157,10 @@ fun SubtitleTrackPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+            ) {
                 Text(stringResource(R.string.action_close))
             }
         },
@@ -164,15 +195,24 @@ fun AspectRatioPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+            ) {
                 Text(stringResource(R.string.action_close))
             }
         },
     )
 }
 
+/**
+ * Adaptive channel list overlay for the player:
+ * - Compact screens: ModalBottomSheet
+ * - Medium / Expanded wide screens: Side panel floating over the fullscreen video
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerChannelListDialog(
+fun PlayerChannelListOverlay(
     channels: List<ChannelEntity>,
     currentChannelId: Long,
     isLoading: Boolean,
@@ -181,6 +221,7 @@ fun PlayerChannelListDialog(
     onSelectChannel: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val adaptiveInfo = LocalAdaptiveLayoutInfo.current
     val listState = rememberLazyListState()
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -195,90 +236,231 @@ fun PlayerChannelListDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.player_channel_list)) },
-        text = {
-            LazyColumn(
-                state = listState,
+    if (adaptiveInfo.isWideScreen) {
+        val sidePanelWidth = (adaptiveInfo.availableWidth * 0.38f).coerceIn(280.dp, 400.dp)
+        val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(Unit) {
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("player_channel_side_panel_container"),
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .testTag("player_channel_list"),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+
+            Surface(
+                shape = panelShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(sidePanelWidth)
+                    .fillMaxHeight()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Vertical + WindowInsetsSides.End,
+                        ),
+                    )
+                    .testTag("player_channel_side_panel"),
             ) {
-                items(
-                    items = channels,
-                    key = { it.id },
-                ) { channel ->
-                    val isCurrent = channel.id == currentChannelId
-                    val rowShape = RoundedCornerShape(14.dp)
-                    Surface(
-                        onClick = { onSelectChannel(channel.id) },
-                        shape = rowShape,
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        border = if (isCurrent) {
-                            null
-                        } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                        },
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .tvFocusStyle(shape = rowShape)
-                            .testTag("player_channel_item_${channel.id}"),
+                            .background(brush = PureStreamThemeTokens.colors.paneHeaderGradient)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
+                        Text(
+                            text = stringResource(R.string.player_channel_list),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onDismiss,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .minimumInteractiveComponentSize()
+                                .focusRequester(closeFocusRequester)
+                                .tvFocusStyle(CircleShape)
+                                .testTag("player_channel_panel_close_button"),
                         ) {
-                            ChannelLogo(
-                                logoUrl = channel.logoUrl,
-                                channelName = channel.name,
-                                modifier = Modifier.size(36.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = channel.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isCurrent) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
-                }
-                if (isLoading) {
-                    item(key = "loading_channels") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        }
-                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    )
+
+                    PlayerChannelListItems(
+                        listState = listState,
+                        channels = channels,
+                        currentChannelId = currentChannelId,
+                        isLoading = isLoading,
+                        onSelectChannel = onSelectChannel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
+        }
+    } else {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+            modifier = Modifier.testTag("player_channel_bottom_sheet"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(brush = PureStreamThemeTokens.colors.paneHeaderGradient)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.player_channel_list),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                )
+
+                PlayerChannelListItems(
+                    listState = listState,
+                    channels = channels,
+                    currentChannelId = currentChannelId,
+                    isLoading = isLoading,
+                    onSelectChannel = onSelectChannel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                )
             }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun PlayerChannelListItems(
+    listState: LazyListState,
+    channels: List<ChannelEntity>,
+    currentChannelId: Long,
+    isLoading: Boolean,
+    onSelectChannel: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier.testTag("player_channel_list"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(
+            items = channels,
+            key = { it.id },
+        ) { channel ->
+            val isCurrent = channel.id == currentChannelId
+            val rowShape = RoundedCornerShape(14.dp)
+            Surface(
+                onClick = { onSelectChannel(channel.id) },
+                shape = rowShape,
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                border = if (isCurrent) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = rowShape)
+                    .testTag("player_channel_item_${channel.id}"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChannelLogo(
+                        logoUrl = channel.logoUrl,
+                        channelName = channel.name,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = channel.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (isLoading) {
+            item(key = "loading_channels") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
