@@ -39,7 +39,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -243,7 +243,7 @@ fun AddonsSettingsScreen(
                         }
                     }
                     val fieldShape = RoundedCornerShape(14.dp)
-                    OutlinedTextField(
+                    PureStreamTextField(
                         value = uiState.urlInput,
                         onValueChange = viewModel::onUrlInputChanged,
                         singleLine = true,
@@ -259,7 +259,6 @@ fun AddonsSettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(urlInputFocusRequester)
-                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("addons_url_input"),
                     )
                     if (uiState.isAdding) {

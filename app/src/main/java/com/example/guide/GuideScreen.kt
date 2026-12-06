@@ -48,7 +48,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -507,7 +507,7 @@ private fun GuideControlToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                PureStreamTextField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
                     placeholder = {
@@ -538,9 +538,9 @@ private fun GuideControlToolbar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     shape = RoundedCornerShape(14.dp),
                     colors = pureStreamTextFieldColors(),
+                    focusLabel = "guide_search_input",
                     modifier = Modifier
                         .weight(1f)
-                        .tvFocusStyle(RoundedCornerShape(14.dp), focusedScale = 1.01f)
                         .testTag("guide_search_input"),
                 )
 

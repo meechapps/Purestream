@@ -17,7 +17,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -45,6 +45,9 @@ import com.example.core.database.PlaylistType
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
+
+val KeyboardType.Companion.VisiblePassword: KeyboardType
+    get() = KeyboardType.Text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,7 +137,7 @@ fun AddPlaylistDialog(
                     }
                 }
 
-                OutlinedTextField(
+                PureStreamTextField(
                     value = name,
                     onValueChange = {
                         name = it
@@ -147,12 +150,11 @@ fun AddPlaylistDialog(
                     colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                         .testTag("playlist_name_input"),
                 )
 
                 if (selectedType == PlaylistType.M3U) {
-                    OutlinedTextField(
+                    PureStreamTextField(
                         value = m3uUrl,
                         onValueChange = {
                             m3uUrl = it
@@ -168,11 +170,10 @@ fun AddPlaylistDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("playlist_m3u_url_input"),
                     )
                 } else {
-                    OutlinedTextField(
+                    PureStreamTextField(
                         value = serverUrl,
                         onValueChange = {
                             serverUrl = it
@@ -188,10 +189,9 @@ fun AddPlaylistDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("playlist_xtream_server_input"),
                     )
-                    OutlinedTextField(
+                    PureStreamTextField(
                         value = username,
                         onValueChange = {
                             username = it
@@ -204,10 +204,9 @@ fun AddPlaylistDialog(
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("playlist_xtream_user_input"),
                     )
-                    OutlinedTextField(
+                    PureStreamTextField(
                         value = password,
                         onValueChange = {
                             password = it
@@ -216,7 +215,7 @@ fun AddPlaylistDialog(
                         label = { Text(stringResource(R.string.playlists_field_password)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
+                            keyboardType = if (showPassword) KeyboardType.VisiblePassword else KeyboardType.Password,
                             imeAction = ImeAction.Next,
                         ),
                         shape = fieldShape,
@@ -249,12 +248,11 @@ fun AddPlaylistDialog(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("playlist_xtream_pass_input"),
                     )
                 }
 
-                OutlinedTextField(
+                PureStreamTextField(
                     value = customEpgUrl,
                     onValueChange = {
                         customEpgUrl = it
@@ -270,7 +268,6 @@ fun AddPlaylistDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                         .testTag("playlist_custom_epg_input"),
                 )
 

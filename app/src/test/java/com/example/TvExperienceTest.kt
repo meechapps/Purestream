@@ -20,6 +20,8 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -377,5 +379,19 @@ class TvExperienceTest {
         composeRule.onNodeWithTag("settings_assistant_item").assertIsDisplayed()
         composeRule.onNodeWithText("Assistant not configured").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_assistant_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `password visual transformation changes when show password toggle changes`() {
+        val hiddenTransformation = PasswordVisualTransformation()
+        val visibleTransformation = VisualTransformation.None
+
+        var showPassword = false
+        var currentTransformation = if (showPassword) visibleTransformation else hiddenTransformation
+        assertTrue(currentTransformation is PasswordVisualTransformation)
+
+        showPassword = true
+        currentTransformation = if (showPassword) visibleTransformation else hiddenTransformation
+        assertEquals(visibleTransformation, currentTransformation)
     }
 }

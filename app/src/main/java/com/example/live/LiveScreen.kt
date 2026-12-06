@@ -57,7 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1554,7 +1554,7 @@ private fun SearchBox(
     modifier: Modifier = Modifier,
 ) {
     val fieldShape = RoundedCornerShape(16.dp)
-    OutlinedTextField(
+    PureStreamTextField(
         value = query,
         onValueChange = onQueryChange,
         placeholder = {
@@ -1587,8 +1587,8 @@ private fun SearchBox(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         shape = fieldShape,
         colors = pureStreamTextFieldColors(),
+        focusLabel = testTag,
         modifier = modifier
-            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f, focusLabel = testTag)
             .testTag(testTag),
     )
 }

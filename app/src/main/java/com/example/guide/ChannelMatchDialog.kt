@@ -23,7 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -116,7 +116,7 @@ fun ChannelMatchDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                OutlinedTextField(
+                PureStreamTextField(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text(stringResource(R.string.guide_match_search_hint)) },
@@ -140,10 +140,10 @@ fun ChannelMatchDialog(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     shape = fieldShape,
                     colors = pureStreamTextFieldColors(),
+                    focusLabel = "guide_match_search_input",
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(searchFocusRequester)
-                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                         .testTag("guide_match_search_input"),
                 )
 

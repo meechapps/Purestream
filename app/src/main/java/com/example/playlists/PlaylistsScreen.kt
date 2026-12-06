@@ -41,7 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -696,7 +696,7 @@ private fun EditGuideUrlDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
+                PureStreamTextField(
                     value = epgUrl,
                     onValueChange = {
                         epgUrl = it
@@ -721,7 +721,6 @@ private fun EditGuideUrlDialog(
                     colors = pureStreamTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                         .testTag("playlist_edit_epg_input"),
                 )
                 if (validationError != null) {
@@ -777,7 +776,7 @@ private fun RenamePlaylistDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playlists_rename_title)) },
         text = {
-            OutlinedTextField(
+            PureStreamTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.playlists_field_name)) },
@@ -787,7 +786,6 @@ private fun RenamePlaylistDialog(
                 colors = pureStreamTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                     .testTag("playlist_rename_input"),
             )
         },

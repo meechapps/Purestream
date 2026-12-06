@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -243,7 +243,7 @@ fun PlaybackSettingsScreen(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         val fieldShape = RoundedCornerShape(14.dp)
-                        OutlinedTextField(
+                        PureStreamTextField(
                             value = userAgentInput,
                             onValueChange = {
                                 userAgentInput = it
@@ -256,9 +256,9 @@ fun PlaybackSettingsScreen(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             shape = fieldShape,
                             colors = pureStreamTextFieldColors(),
+                            focusLabel = "playback_user_agent_input",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                                 .testTag("playback_user_agent_input"),
                         )
 

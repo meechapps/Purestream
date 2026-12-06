@@ -65,7 +65,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.PureStreamTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -705,7 +705,7 @@ private fun ColumnScope.AssistantPanelBody(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
+            PureStreamTextField(
                 value = uiState.inputText,
                 onValueChange = onInputChanged,
                 placeholder = {
@@ -726,9 +726,9 @@ private fun ColumnScope.AssistantPanelBody(
                         }
                     },
                 ),
+                focusLabel = "assistant_input_field",
                 modifier = Modifier
                     .weight(1f)
-                    .tvFocusStyle(RoundedCornerShape(16.dp))
                     .testTag("assistant_input_field"),
             )
 
