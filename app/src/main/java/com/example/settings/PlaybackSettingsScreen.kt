@@ -58,7 +58,9 @@ import com.example.R
 import com.example.settings.data.BufferSizePreset
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,9 +77,16 @@ fun PlaybackSettingsScreen(
     var hasEditedUserAgent by rememberSaveable { mutableStateOf(false) }
     var savedBannerVisible by rememberSaveable { mutableStateOf(false) }
 
+    RegisterTvInitialFocus(
+        key = "playback_settings",
+        focusRequester = initialFocusRequester,
+        label = "buffer_preset_${BufferSizePreset.SMALL.name.lowercase()}",
+        enabled = tvModeState.isTvMode,
+    )
+
     LaunchedEffect(tvModeState.isTvMode) {
         if (tvModeState.isTvMode) {
-            runCatching { initialFocusRequester.requestFocus() }
+            initialFocusRequester.requestFocusSafely()
         }
     }
 
@@ -200,7 +209,10 @@ fun PlaybackSettingsScreen(
                                                 Modifier
                                             },
                                         )
-                                        .tvFocusStyle(shape = itemShape)
+                                        .tvFocusStyle(
+                                            shape = itemShape,
+                                            focusLabel = "buffer_preset_${preset.name.lowercase()}",
+                                        )
                                         .testTag("buffer_preset_${preset.name.lowercase()}"),
                                 ) {
                                     Text(text = stringResource(labelRes))

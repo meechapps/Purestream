@@ -101,7 +101,7 @@ class LiveViewModel(
     }
 
     private val filteredGroupsFlow = _groupSearchQuery
-        .debounce(120)
+        .debounce { query -> if (query.isEmpty()) 0L else 120L }
         .distinctUntilChanged()
         .flatMapLatest { query -> channelRepository.observeGroups(query) }
 
@@ -172,9 +172,12 @@ class LiveViewModel(
 
     init {
         viewModelScope.launch {
+            val debouncedChannelQuery = _channelSearchQuery
+                .debounce { query -> if (query.isEmpty()) 0L else 180L }
+                .distinctUntilChanged()
             combine(
                 _selectedGroupKey,
-                _channelSearchQuery.debounce(180).distinctUntilChanged(),
+                debouncedChannelQuery,
                 countsFlow,
             ) { groupKey, query, _ ->
                 groupKey to query

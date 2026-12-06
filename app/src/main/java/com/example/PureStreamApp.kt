@@ -108,6 +108,10 @@ class AppContainer(application: Application) {
         )
     }
 
+    val isAssistantAvailable: Boolean by lazy {
+        com.example.assistant.AssistantAvailability.isConfigured(appContext)
+    }
+
     val assistantSettingsRepository: AssistantSettingsRepository by lazy {
         AssistantSettingsRepository(application)
     }

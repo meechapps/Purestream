@@ -21,9 +21,14 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val app = if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context) ?: FirebaseApp.getInstance()
+            runCatching { FirebaseApp.initializeApp(context) }.getOrNull()
         } else {
-            FirebaseApp.getInstance()
+            runCatching { FirebaseApp.getInstance() }.getOrNull()
+        }
+
+        if (app == null) {
+            Log.i(TAG, "FirebaseApp is not configured. Skipping App Check.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

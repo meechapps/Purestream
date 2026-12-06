@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
 import com.example.settings.data.AssistantSettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,6 +32,7 @@ data class AssistantMessage(
 )
 
 data class AssistantUiState(
+    val isConfigured: Boolean = true,
     val isEnabled: Boolean = true,
     val hasAcknowledgedDisclosure: Boolean = false,
     val messages: List<AssistantMessage> = emptyList(),
@@ -44,12 +46,24 @@ data class AssistantUiState(
 class AssistantViewModel(
     private val assistantSettingsRepository: AssistantSettingsRepository,
     private val toolRegistry: ToolRegistry,
-    private val geminiClient: GeminiAssistantClient = GeminiAssistantClient(toolRegistry),
+    geminiClient: GeminiAssistantClient? = null,
+    val isConfigured: Boolean = true,
 ) : ViewModel() {
+
+    private val geminiClient: GeminiAssistantClient? = geminiClient ?: if (isConfigured) {
+        runCatching { GeminiAssistantClient(toolRegistry) }.getOrNull()
+    } else {
+        null
+    }
 
     private var nextMessageId = 1L
 
-    private val _uiState = MutableStateFlow(AssistantUiState())
+    private val _uiState = MutableStateFlow(
+        AssistantUiState(
+            isConfigured = isConfigured,
+            isEnabled = isConfigured,
+        ),
+    )
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
 
     private val _closeSheetEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -60,7 +74,8 @@ class AssistantViewModel(
             assistantSettingsRepository.settings.collect { settings ->
                 _uiState.update { state ->
                     state.copy(
-                        isEnabled = settings.isEnabled,
+                        isConfigured = isConfigured,
+                        isEnabled = isConfigured && settings.isEnabled,
                         hasAcknowledgedDisclosure = settings.hasAcknowledgedDisclosure,
                     )
                 }
@@ -107,7 +122,7 @@ class AssistantViewModel(
     }
 
     fun clearChat() {
-        geminiClient.clearHistory()
+        geminiClient?.clearHistory()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
@@ -156,6 +171,16 @@ class AssistantViewModel(
                 messages = it.messages + userMsg,
                 isSending = true,
             )
+        }
+
+        if (geminiClient == null) {
+            _uiState.update {
+                it.copy(
+                    isSending = false,
+                    noticeMessageResId = R.string.settings_assistant_not_configured,
+                )
+            }
+            return
         }
 
         viewModelScope.launch {
@@ -225,12 +250,14 @@ class AssistantViewModel(
         fun provideFactory(
             assistantSettingsRepository: AssistantSettingsRepository,
             toolRegistry: ToolRegistry,
+            isConfigured: Boolean = true,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
                     AssistantViewModel(
                         assistantSettingsRepository = assistantSettingsRepository,
                         toolRegistry = toolRegistry,
+                        isConfigured = isConfigured,
                     )
                 }
             }

@@ -97,8 +97,10 @@ import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.onTvLongPressOrMenu
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -369,9 +371,15 @@ private fun LiveEmptyState(
     modifier: Modifier = Modifier,
 ) {
     val buttonFocusRequester = remember { FocusRequester() }
+    RegisterTvInitialFocus(
+        key = "live_empty_state",
+        focusRequester = buttonFocusRequester,
+        label = "live_go_to_playlists_button",
+        enabled = isTvMode && !isImporting,
+    )
     LaunchedEffect(isTvMode, isImporting) {
         if (isTvMode && !isImporting) {
-            runCatching { buttonFocusRequester.requestFocus() }
+            buttonFocusRequester.requestFocusSafely()
         }
     }
 
@@ -435,7 +443,10 @@ private fun LiveEmptyState(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .focusRequester(buttonFocusRequester)
-                            .tvFocusStyle(RoundedCornerShape(50))
+                            .tvFocusStyle(
+                                shape = RoundedCornerShape(50),
+                                focusLabel = "live_go_to_playlists_button",
+                            )
                             .testTag("live_go_to_playlists_button"),
                     ) {
                         Text(text = stringResource(R.string.live_open_playlists))
@@ -479,13 +490,32 @@ private fun GroupListPane(
 
     val allChannelsFocusRequester = remember { FocusRequester() }
     val firstGroupFocusRequester = remember { FocusRequester() }
+    val favoritesFocusRequester = remember { FocusRequester() }
+    val activeInitialRequester = when {
+        showAllChannels -> allChannelsFocusRequester
+        groups.isNotEmpty() -> firstGroupFocusRequester
+        showFavorites -> favoritesFocusRequester
+        else -> null
+    }
+    val activeInitialLabel = when {
+        showAllChannels -> "group_row_all"
+        groups.isNotEmpty() -> "group_row_${groups.first().groupTitle}"
+        showFavorites -> "group_row_favorites"
+        else -> "live_groups"
+    }
 
-    LaunchedEffect(isTvMode, totalChannelCount) {
-        if (isTvMode && totalChannelCount > 0 && showAllChannels) {
-            runCatching { allChannelsFocusRequester.requestFocus() }
-        } else if (isTvMode && groups.isNotEmpty() && !showAllChannels) {
-            runCatching { firstGroupFocusRequester.requestFocus() }
-        }
+    if (activeInitialRequester != null) {
+        RegisterTvInitialFocus(
+            key = "live_group_pane",
+            focusRequester = activeInitialRequester,
+            label = activeInitialLabel,
+            enabled = isTvMode,
+        )
+    }
+
+    LaunchedEffect(isTvMode, totalChannelCount, groups.size, showAllChannels, showFavorites) {
+        if (!isTvMode) return@LaunchedEffect
+        activeInitialRequester?.requestFocusSafely()
     }
 
     LaunchedEffect(listState) {
@@ -538,7 +568,7 @@ private fun GroupListPane(
                             onClick = { onSelectGroup(FAVORITES_GROUP_KEY) },
                             testTag = "group_row_favorites",
                             modifier = if (!showAllChannels && groups.isEmpty()) {
-                                Modifier.focusRequester(firstGroupFocusRequester)
+                                Modifier.focusRequester(favoritesFocusRequester)
                             } else {
                                 Modifier
                             },
@@ -627,7 +657,7 @@ private fun GroupRow(
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape = cardShape)
+            .tvFocusStyle(shape = cardShape, focusLabel = testTag)
             .testTag(testTag),
     ) {
         Row(
@@ -709,12 +739,33 @@ private fun ChannelListPane(
         initialFirstVisibleItemScrollOffset = initialScrollOffset,
     )
     val restoredFocusRequester = remember { FocusRequester() }
+    val firstChannelFocusRequester = remember { FocusRequester() }
+    val hasRestoredChannel = restoredFocusChannelKey != null &&
+        pageState.channels.any { it.id.toString() == restoredFocusChannelKey }
+    val firstChannel = pageState.channels.firstOrNull()
 
-    LaunchedEffect(isTvMode, restoredFocusChannelKey, pageState.channels.size) {
-        if (isTvMode && restoredFocusChannelKey != null &&
-            pageState.channels.any { it.id.toString() == restoredFocusChannelKey }
-        ) {
-            runCatching { restoredFocusRequester.requestFocus() }
+    if (hasRestoredChannel) {
+        RegisterTvInitialFocus(
+            key = "live_channel_pane_restored",
+            focusRequester = restoredFocusRequester,
+            label = "channel_$restoredFocusChannelKey",
+            enabled = isTvMode,
+        )
+    } else if (showBackButton && firstChannel != null) {
+        RegisterTvInitialFocus(
+            key = "live_channel_pane_first",
+            focusRequester = firstChannelFocusRequester,
+            label = firstChannel.name,
+            enabled = isTvMode,
+        )
+    }
+
+    LaunchedEffect(isTvMode, hasRestoredChannel, restoredFocusChannelKey, showBackButton, firstChannel?.id) {
+        if (!isTvMode) return@LaunchedEffect
+        if (hasRestoredChannel) {
+            restoredFocusRequester.requestFocusSafely()
+        } else if (showBackButton && firstChannel != null) {
+            firstChannelFocusRequester.requestFocusSafely()
         }
     }
 
@@ -803,7 +854,7 @@ private fun ChannelListPane(
                             onClick = onBackClick,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .tvFocusStyle(shape = CircleShape)
+                                .tvFocusStyle(shape = CircleShape, focusLabel = "live_channels_back_button")
                                 .testTag("live_channels_back_button"),
                         ) {
                             Icon(
@@ -890,10 +941,12 @@ private fun ChannelListPane(
                         key = { it.id },
                     ) { channel ->
                         val nowNext = nowNextByChannelId[channel.id]
-                        val cardFocusModifier = if (restoredFocusChannelKey == channel.id.toString()) {
-                            Modifier.focusRequester(restoredFocusRequester)
-                        } else {
-                            Modifier
+                        val cardFocusModifier = when {
+                            restoredFocusChannelKey == channel.id.toString() ->
+                                Modifier.focusRequester(restoredFocusRequester)
+                            firstChannel?.id == channel.id ->
+                                Modifier.focusRequester(firstChannelFocusRequester)
+                            else -> Modifier
                         }
                         if (useGridColumns) {
                             ChannelGridCard(
@@ -981,7 +1034,11 @@ private fun ChannelRow(
                 .weight(1f)
                 .minimumInteractiveComponentSize()
                 .onTvLongPressOrMenu(onTrigger = onLongPress)
-                .tvFocusStyle(shape = cardShape, onFocused = onFocused)
+                .tvFocusStyle(
+                    shape = cardShape,
+                    focusLabel = "channel_${channel.name}",
+                    onFocused = onFocused,
+                )
                 .clip(cardShape)
                 .combinedClickable(
                     onClick = onClick,
@@ -1087,7 +1144,11 @@ private fun ChannelGridCard(
                     .weight(1f)
                     .minimumInteractiveComponentSize()
                     .onTvLongPressOrMenu(onTrigger = onLongPress)
-                    .tvFocusStyle(shape = innerShape, onFocused = onFocused)
+                    .tvFocusStyle(
+                        shape = innerShape,
+                        focusLabel = "channel_${channel.name}",
+                        onFocused = onFocused,
+                    )
                     .clip(innerShape)
                     .combinedClickable(
                         onClick = onClick,
@@ -1162,9 +1223,14 @@ private fun LiveChannelActionOverlay(
 ) {
     BackHandler(onBack = onDismiss)
     val initialActionFocusRequester = remember { FocusRequester() }
+    RegisterTvInitialFocus(
+        key = "live_action_overlay",
+        focusRequester = initialActionFocusRequester,
+        label = "live_action_play",
+    )
 
     LaunchedEffect(channel.id) {
-        runCatching { initialActionFocusRequester.requestFocus() }
+        initialActionFocusRequester.requestFocusSafely()
     }
 
     Box(
@@ -1284,7 +1350,7 @@ private fun ChannelActionModalRow(
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape),
+            .tvFocusStyle(shape, focusLabel = label),
     ) {
         Row(
             modifier = Modifier
@@ -1363,7 +1429,7 @@ private fun ChannelOverflowMenuButton(
             onClick = { expanded = true },
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .tvFocusStyle(shape = CircleShape)
+                .tvFocusStyle(shape = CircleShape, focusLabel = "channel_menu_$channelId")
                 .testTag("channel_menu_$channelId"),
         ) {
             Icon(
@@ -1423,7 +1489,7 @@ private fun FavoriteToggleButton(
         onClick = onToggleFavorite,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape = CircleShape)
+            .tvFocusStyle(shape = CircleShape, focusLabel = testTag)
             .testTag(testTag),
     ) {
         Icon(
@@ -1522,7 +1588,7 @@ private fun SearchBox(
         shape = fieldShape,
         colors = pureStreamTextFieldColors(),
         modifier = modifier
-            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
+            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f, focusLabel = testTag)
             .testTag(testTag),
     )
 }

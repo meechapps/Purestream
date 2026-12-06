@@ -32,6 +32,7 @@ data class SettingsUiState(
     val assistantSettings: AssistantSettings = AssistantSettings(),
     val developerSettings: DeveloperSettings = DeveloperSettings(),
     val hiddenChannelCount: Int = 0,
+    val isAssistantConfigured: Boolean = true,
 )
 
 class SettingsViewModel(
@@ -43,6 +44,7 @@ class SettingsViewModel(
     private val assistantSettingsRepository: AssistantSettingsRepository,
     private val developerSettingsRepository: DeveloperSettingsRepository? = null,
     private val channelRepository: ChannelRepository? = null,
+    private val isAssistantConfigured: Boolean = true,
 ) : ViewModel() {
 
     private val coreCountsFlow = combine(
@@ -73,11 +75,12 @@ class SettingsViewModel(
             assistantSettings = assistantSettings,
             developerSettings = developerSettings,
             hiddenChannelCount = counts.hiddenChannelCount,
+            isAssistantConfigured = isAssistantConfigured,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = SettingsUiState(),
+        initialValue = SettingsUiState(isAssistantConfigured = isAssistantConfigured),
     )
 
     fun setAssistantEnabled(enabled: Boolean) {
@@ -115,6 +118,7 @@ class SettingsViewModel(
             assistantSettingsRepository: AssistantSettingsRepository,
             developerSettingsRepository: DeveloperSettingsRepository? = null,
             channelRepository: ChannelRepository? = null,
+            isAssistantConfigured: Boolean = true,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -127,6 +131,7 @@ class SettingsViewModel(
                         assistantSettingsRepository = assistantSettingsRepository,
                         developerSettingsRepository = developerSettingsRepository,
                         channelRepository = channelRepository,
+                        isAssistantConfigured = isAssistantConfigured,
                     )
                 }
             }

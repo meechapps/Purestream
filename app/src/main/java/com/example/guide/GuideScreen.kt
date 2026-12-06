@@ -85,7 +85,9 @@ import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -128,15 +130,32 @@ fun GuideScreen(
     val totalTimelineMinutes = uiState.timelineDurationHours * 60
     val totalTimelineWidthDp = (totalTimelineMinutes * DP_PER_MINUTE).dp
 
+    if (tvModeState.isTvMode) {
+        if (uiState.channels.isEmpty() && !uiState.isLoadingChannels) {
+            RegisterTvInitialFocus(
+                key = "guide_empty",
+                focusRequester = emptyPlaylistsFocusRequester,
+                label = "guide_open_playlists_button",
+            )
+        } else if (!uiState.isLoadingChannels) {
+            RegisterTvInitialFocus(
+                key = "guide_toolbar",
+                focusRequester = toolbarFocusRequester,
+                label = "guide_jump_to_now_button",
+            )
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode, uiState.channels.isEmpty(), uiState.isLoadingChannels) {
         if (!tvModeState.isTvMode || uiState.isLoadingChannels) return@LaunchedEffect
         if (uiState.channels.isEmpty()) {
-            runCatching { emptyPlaylistsFocusRequester.requestFocus() }
+            emptyPlaylistsFocusRequester.requestFocusSafely()
         } else if (restoredFocusKey != null) {
-            runCatching { restoredItemFocusRequester.requestFocus() }
-                .onFailure { runCatching { toolbarFocusRequester.requestFocus() } }
+            if (!restoredItemFocusRequester.requestFocusSafely()) {
+                toolbarFocusRequester.requestFocusSafely()
+            }
         } else {
-            runCatching { toolbarFocusRequester.requestFocus() }
+            toolbarFocusRequester.requestFocusSafely()
         }
     }
 
@@ -574,7 +593,7 @@ private fun GuideControlToolbar(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .focusRequester(jumpToNowFocusRequester)
-                            .tvFocusStyle(RoundedCornerShape(12.dp))
+                            .tvFocusStyle(RoundedCornerShape(12.dp), focusLabel = "guide_jump_to_now_button")
                             .testTag("guide_jump_to_now_button"),
                     ) {
                         Text(stringResource(R.string.guide_jump_to_now))
@@ -737,6 +756,7 @@ private fun GuideChannelRow(
                 )
                 .tvFocusStyle(
                     shape = rowShape,
+                    focusLabel = "guide_ch_${channel.name}",
                     onFocused = { onFocusRecorded(channelFocusKey) },
                 ),
         ) {
@@ -953,7 +973,11 @@ private fun ProgrammeCell(
             .width(widthDp)
             .fillMaxHeight()
             .padding(end = 4.dp)
-            .tvFocusStyle(shape = cellShape, onFocused = onFocused)
+            .tvFocusStyle(
+                shape = cellShape,
+                focusLabel = "guide_prog_${programme.title}",
+                onFocused = onFocused,
+            )
             .testTag("guide_program_cell_${programme.id}"),
     ) {
         Column(
@@ -1086,9 +1110,16 @@ private fun ProgrammeDetailsContent(
         "${dateDf.format(Date(programme.startTimeMs))} • ${df.format(Date(programme.startTimeMs))} - ${df.format(Date(programme.endTimeMs))}"
     }
 
+    RegisterTvInitialFocus(
+        key = "guide_program_details",
+        focusRequester = watchFocusRequester,
+        label = "guide_detail_watch_button",
+        enabled = tvModeState.isTvMode,
+    )
+
     LaunchedEffect(programme.id, tvModeState.isTvMode) {
         if (tvModeState.isTvMode) {
-            runCatching { watchFocusRequester.requestFocus() }
+            watchFocusRequester.requestFocusSafely()
         }
     }
 

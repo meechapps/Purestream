@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -48,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
 import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.RegisterTvInitialFocus
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
 @Composable
@@ -65,9 +68,16 @@ fun SettingsScreen(
     val cardShape = RoundedCornerShape(18.dp)
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
+    RegisterTvInitialFocus(
+        key = "settings_screen",
+        focusRequester = initialFocusRequester,
+        label = "settings_playlists_item",
+        enabled = tvModeState.isTvMode,
+    )
+
     LaunchedEffect(tvModeState.isTvMode) {
         if (tvModeState.isTvMode) {
-            runCatching { initialFocusRequester.requestFocus() }
+            initialFocusRequester.requestFocusSafely()
         }
     }
 
@@ -100,7 +110,7 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
                     .focusRequester(initialFocusRequester)
-                    .tvFocusStyle(shape = cardShape)
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_playlists_item")
                     .testTag("settings_playlists_item"),
             ) {
                 Row(
@@ -151,7 +161,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .tvFocusStyle(shape = cardShape)
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_addons_item")
                     .testTag("settings_addons_item"),
             ) {
                 Row(
@@ -207,7 +217,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .tvFocusStyle(shape = cardShape)
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_playback_item")
                     .testTag("settings_playback_item"),
             ) {
                 Row(
@@ -267,7 +277,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .tvFocusStyle(shape = cardShape)
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_guide_item")
                     .testTag("settings_guide_item"),
             ) {
                 Row(
@@ -308,16 +318,30 @@ fun SettingsScreen(
                 }
             }
 
-            val assistantEnabled = uiState.assistantSettings.isEnabled
+            val isAssistantConfigured = uiState.isAssistantConfigured
+            val assistantEnabled = isAssistantConfigured && uiState.assistantSettings.isEnabled
+            val assistantSummary = if (!isAssistantConfigured) {
+                stringResource(R.string.settings_assistant_not_configured)
+            } else if (assistantEnabled) {
+                stringResource(R.string.settings_assistant_enabled_summary)
+            } else {
+                stringResource(R.string.settings_assistant_disabled_summary)
+            }
+
             Surface(
-                onClick = { viewModel.setAssistantEnabled(!assistantEnabled) },
+                onClick = {
+                    if (isAssistantConfigured) {
+                        viewModel.setAssistantEnabled(!assistantEnabled)
+                    }
+                },
+                enabled = isAssistantConfigured,
                 shape = cardShape,
                 color = MaterialTheme.colorScheme.surface,
                 border = cardBorder,
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .tvFocusStyle(shape = cardShape)
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_assistant_item")
                     .testTag("settings_assistant_item"),
             ) {
                 Row(
@@ -345,30 +369,28 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = stringResource(
-                                if (assistantEnabled) {
-                                    R.string.settings_assistant_enabled_summary
-                                } else {
-                                    R.string.settings_assistant_disabled_summary
-                                },
-                            ),
+                            text = assistantSummary,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = assistantEnabled,
-                        onCheckedChange = viewModel::setAssistantEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                        ),
-                        modifier = Modifier.testTag("settings_assistant_switch"),
-                    )
+                    if (isAssistantConfigured) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = assistantEnabled,
+                            onCheckedChange = viewModel::setAssistantEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                            ),
+                            modifier = Modifier
+                                .focusProperties { canFocus = false }
+                                .testTag("settings_assistant_switch"),
+                        )
+                    }
                 }
             }
 
@@ -399,7 +421,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .tvFocusStyle(RoundedCornerShape(14.dp))
+                            .tvFocusStyle(RoundedCornerShape(14.dp), focusLabel = "settings_force_tv_mode_item")
                             .testTag("settings_force_tv_mode_item"),
                     ) {
                         Row(
@@ -443,7 +465,9 @@ fun SettingsScreen(
                                     uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                                     uncheckedBorderColor = MaterialTheme.colorScheme.outline,
                                 ),
-                                modifier = Modifier.testTag("settings_force_tv_mode_switch"),
+                                modifier = Modifier
+                                    .focusProperties { canFocus = false }
+                                    .testTag("settings_force_tv_mode_switch"),
                             )
                         }
                     }
@@ -454,7 +478,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .tvFocusStyle(RoundedCornerShape(50))
+                                .tvFocusStyle(RoundedCornerShape(50), focusLabel = "settings_restore_hidden_channels")
                                 .testTag("settings_restore_hidden_channels_button"),
                         ) {
                             Icon(

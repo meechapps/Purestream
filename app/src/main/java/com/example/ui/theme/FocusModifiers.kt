@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.util.Log
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,16 +10,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -32,6 +37,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+
+const val PURE_STREAM_TV_LOG_TAG = "PureStreamTV"
 
 /**
  * Stores the last-focused item key per screen so D-pad focus is restored
@@ -51,6 +58,113 @@ class TvFocusMemory {
 val LocalTvFocusMemory = staticCompositionLocalOf { TvFocusMemory() }
 
 /**
+ * Tracks the currently focused item name for debugging and holds a stack of
+ * active screen initial-focus targets so D-pad navigation can recover if nothing
+ * currently holds focus.
+ */
+@Stable
+class TvFocusRegistry {
+    private data class InitialFocusEntry(
+        val key: Any,
+        val label: String,
+        val requestFocus: () -> Boolean,
+    )
+
+    var focusedItemName by mutableStateOf<String?>(null)
+        private set
+
+    private var activeToken: Any? = null
+    private val initialFocusStack = mutableStateListOf<InitialFocusEntry>()
+
+    fun onItemFocused(token: Any, label: String) {
+        activeToken = token
+        if (focusedItemName != label) {
+            focusedItemName = label
+            Log.d(PURE_STREAM_TV_LOG_TAG, "Focused: $label")
+        }
+    }
+
+    fun onItemBlurred(token: Any) {
+        if (activeToken === token) {
+            activeToken = null
+            focusedItemName = null
+        }
+    }
+
+    fun registerInitialFocus(key: Any, label: String, requestFocus: () -> Boolean) {
+        initialFocusStack.removeAll { it.key == key }
+        initialFocusStack.add(InitialFocusEntry(key = key, label = label, requestFocus = requestFocus))
+    }
+
+    fun unregisterInitialFocus(key: Any) {
+        initialFocusStack.removeAll { it.key == key }
+    }
+
+    fun requestInitialFocus(): String? {
+        for (index in initialFocusStack.lastIndex downTo 0) {
+            val entry = initialFocusStack[index]
+            val requested = runCatching { entry.requestFocus() }.getOrDefault(false)
+            if (requested) {
+                return entry.label
+            }
+        }
+        return null
+    }
+}
+
+val LocalTvFocusRegistry = staticCompositionLocalOf { TvFocusRegistry() }
+
+@Composable
+fun RegisterTvInitialFocus(
+    key: Any,
+    focusRequester: FocusRequester,
+    label: String,
+    enabled: Boolean = true,
+) {
+    val registry = LocalTvFocusRegistry.current
+    DisposableEffect(registry, key, focusRequester, label, enabled) {
+        if (enabled) {
+            registry.registerInitialFocus(key = key, label = label) {
+                focusRequester.requestFocus()
+                true
+            }
+        }
+        onDispose {
+            registry.unregisterInitialFocus(key)
+        }
+    }
+}
+
+/**
+ * Requests focus cleanly even if called on the first composition frame before
+ * lazy lists or newly-mounted subtrees have completed their first layout pass.
+ */
+suspend fun FocusRequester.requestFocusSafely(): Boolean {
+    if (runCatching { requestFocus() }.isSuccess) return true
+    withFrameNanos { }
+    if (runCatching { requestFocus() }.isSuccess) return true
+    withFrameNanos { }
+    return runCatching { requestFocus() }.isSuccess
+}
+
+fun Modifier.trackTvFocus(focusLabel: String): Modifier = composed {
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    val token = remember { Any() }
+
+    DisposableEffect(tvFocusRegistry, token) {
+        onDispose { tvFocusRegistry.onItemBlurred(token) }
+    }
+
+    onFocusChanged { focusState ->
+        if (focusState.isFocused) {
+            tvFocusRegistry.onItemFocused(token, focusLabel)
+        } else {
+            tvFocusRegistry.onItemBlurred(token)
+        }
+    }
+}
+
+/**
  * TV-friendly focus indicator: draws a high-visibility 3dp chartreuse outline and
  * applies a subtle spring scale-up whenever the target component holds input/D-pad focus.
  */
@@ -58,8 +172,12 @@ fun Modifier.tvFocusStyle(
     shape: Shape = RoundedCornerShape(16.dp),
     focusedScale: Float = 1.04f,
     borderWidth: Dp = 3.dp,
+    focusLabel: String? = null,
     onFocused: (() -> Unit)? = null,
 ): Modifier = composed {
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    val token = remember { Any() }
+    val resolvedLabel = focusLabel ?: "item_${Integer.toHexString(System.identityHashCode(token))}"
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
@@ -68,12 +186,19 @@ fun Modifier.tvFocusStyle(
     )
     val focusColor = MaterialTheme.colorScheme.primary
 
+    DisposableEffect(tvFocusRegistry, token) {
+        onDispose { tvFocusRegistry.onItemBlurred(token) }
+    }
+
     this
         .zIndex(if (isFocused) 1f else 0f)
         .onFocusChanged { focusState ->
             isFocused = focusState.isFocused
             if (focusState.isFocused) {
+                tvFocusRegistry.onItemFocused(token, resolvedLabel)
                 onFocused?.invoke()
+            } else {
+                tvFocusRegistry.onItemBlurred(token)
             }
         }
         .graphicsLayer {

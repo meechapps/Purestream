@@ -69,6 +69,8 @@ import com.example.live.ChannelLogo
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
 @Composable
@@ -259,12 +261,28 @@ fun PlayerChannelListOverlay(
             channels.indexOfFirst { it.id == currentChannelId }
         }
 
+        if (tvModeState.isTvMode) {
+            if (currentIndex >= 0) {
+                RegisterTvInitialFocus(
+                    key = "player_channel_strip",
+                    focusRequester = currentChannelFocusRequester,
+                    label = "player_channel_${channels[currentIndex].name}",
+                )
+            } else {
+                RegisterTvInitialFocus(
+                    key = "player_channel_strip_close",
+                    focusRequester = closeFocusRequester,
+                    label = "player_channel_panel_close_button",
+                )
+            }
+        }
+
         LaunchedEffect(channels.isNotEmpty(), currentIndex) {
             if (currentIndex >= 0) {
                 runCatching { listState.scrollToItem(currentIndex) }
-                runCatching { currentChannelFocusRequester.requestFocus() }
+                currentChannelFocusRequester.requestFocusSafely()
             } else {
-                runCatching { closeFocusRequester.requestFocus() }
+                closeFocusRequester.requestFocusSafely()
             }
         }
 
@@ -458,7 +476,7 @@ private fun PlayerChannelListItems(
                             Modifier
                         },
                     )
-                    .tvFocusStyle(shape = rowShape)
+                    .tvFocusStyle(shape = rowShape, focusLabel = "player_channel_${channel.name}")
                     .testTag("player_channel_item_${channel.id}"),
             ) {
                 Row(

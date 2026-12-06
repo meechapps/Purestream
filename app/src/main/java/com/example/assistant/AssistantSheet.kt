@@ -95,7 +95,9 @@ import com.example.R
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,12 +240,28 @@ fun AssistantSheet(
         }
     }
 
+    if (tvModeState.isTvMode) {
+        if (uiState.hasAcknowledgedDisclosure) {
+            RegisterTvInitialFocus(
+                key = "assistant_mic",
+                focusRequester = micFocusRequester,
+                label = "assistant_mic_button",
+            )
+        } else {
+            RegisterTvInitialFocus(
+                key = "assistant_disclosure",
+                focusRequester = disclosureFocusRequester,
+                label = "assistant_disclosure_accept",
+            )
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode, uiState.hasAcknowledgedDisclosure) {
         if (tvModeState.isTvMode) {
             if (uiState.hasAcknowledgedDisclosure) {
-                runCatching { micFocusRequester.requestFocus() }
+                micFocusRequester.requestFocusSafely()
             } else {
-                runCatching { disclosureFocusRequester.requestFocus() }
+                disclosureFocusRequester.requestFocusSafely()
             }
         }
     }

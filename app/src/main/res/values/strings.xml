@@ -236,6 +236,7 @@
     <string name="settings_assistant_title">Assistant</string>
     <string name="settings_assistant_enabled_summary">On • Chat and voice assistant button shown</string>
     <string name="settings_assistant_disabled_summary">Off • Assistant button hidden across screens</string>
+    <string name="settings_assistant_not_configured">Assistant not configured</string>
 
     <!-- AI Assistant (Stage 3) -->
     <string name="assistant_fab_description">Open Assistant</string>
@@ -267,18 +268,11 @@
     <!-- TV Experience & Developer Settings (Stage 7) -->
     <string name="settings_developer_title">Developer</string>
     <string name="settings_force_tv_mode_title">Force TV mode</string>
-    <string name="settings_force_tv_mode_summary">Enable Android TV layout and on-screen D-pad controls for testing</string>
+    <string name="settings_force_tv_mode_summary">Enable Android TV layout for testing</string>
     <string name="settings_restore_hidden_channels">Restore hidden channels (%1$d)</string>
     <string name="live_hide_channel">Hide channel</string>
     <string name="live_channel_actions_title">Channel actions</string>
     <string name="live_play_channel">Play channel</string>
-    <string name="tv_dpad_up">Up</string>
-    <string name="tv_dpad_down">Down</string>
-    <string name="tv_dpad_left">Left</string>
-    <string name="tv_dpad_right">Right</string>
-    <string name="tv_dpad_ok">OK</string>
-    <string name="tv_dpad_back">Back</string>
-    <string name="tv_dpad_label">TV Remote</string>
     <string name="tv_nav_assistant">Assistant</string>
     <string name="player_channel_number_badge">Ch %1$s</string>
     <string name="player_tv_live_hint">Up/Down: channel • Left/Right: channels • 0–9: jump • OK/Menu: controls</string>

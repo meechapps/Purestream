@@ -94,6 +94,9 @@ import com.example.R
 import com.example.live.ChannelLogo
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
+import com.example.ui.theme.requestFocusSafely
+import com.example.ui.theme.trackTvFocus
 import com.example.ui.theme.tvFocusStyle
 
 @OptIn(UnstableApi::class)
@@ -162,15 +165,35 @@ fun PlayerScreen(
         }
     }
 
+    if (tvModeState.isTvMode && uiState.activeDialog == PlayerDialogType.NONE) {
+        when {
+            uiState.errorMessage != null -> RegisterTvInitialFocus(
+                key = "player_error",
+                focusRequester = errorRetryFocusRequester,
+                label = "player_retry_button",
+            )
+            uiState.isOverlayVisible -> RegisterTvInitialFocus(
+                key = "player_overlay",
+                focusRequester = overlayInitialFocusRequester,
+                label = if (uiState.isVod) "player_play_pause_button" else "player_channels_button",
+            )
+            else -> RegisterTvInitialFocus(
+                key = "player_root",
+                focusRequester = rootFocusRequester,
+                label = "player_root",
+            )
+        }
+    }
+
     // Keep D-pad focus anchored properly when overlay or error card opens/closes
     LaunchedEffect(uiState.isOverlayVisible, uiState.activeDialog, uiState.errorMessage) {
         if (uiState.errorMessage != null && uiState.activeDialog == PlayerDialogType.NONE) {
-            runCatching { errorRetryFocusRequester.requestFocus() }
+            errorRetryFocusRequester.requestFocusSafely()
         } else if (uiState.activeDialog == PlayerDialogType.NONE) {
             if (uiState.isOverlayVisible) {
-                runCatching { overlayInitialFocusRequester.requestFocus() }
+                overlayInitialFocusRequester.requestFocusSafely()
             } else {
-                runCatching { rootFocusRequester.requestFocus() }
+                rootFocusRequester.requestFocusSafely()
             }
         }
     }
@@ -188,6 +211,7 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(PureStreamThemeTokens.colors.playerBackdrop)
             .focusRequester(rootFocusRequester)
+            .trackTvFocus("player_root")
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) {
@@ -477,7 +501,7 @@ fun PlayerScreen(
                             onClick = viewModel::retryCurrentStream,
                             modifier = Modifier
                                 .focusRequester(errorRetryFocusRequester)
-                                .tvFocusStyle(RoundedCornerShape(50))
+                                .tvFocusStyle(RoundedCornerShape(50), focusLabel = "player_retry_button")
                                 .testTag("player_retry_button"),
                         ) {
                             Icon(
@@ -925,7 +949,7 @@ private fun OverlayActionButton(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape = buttonShape),
+            .tvFocusStyle(shape = buttonShape, focusLabel = label),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),

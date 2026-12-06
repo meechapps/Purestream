@@ -61,6 +61,8 @@ import com.example.settings.data.MAX_GUIDE_TIME_SHIFT_HOURS
 import com.example.settings.data.MIN_GUIDE_TIME_SHIFT_HOURS
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import java.text.DateFormat
 import java.util.Date
@@ -79,9 +81,16 @@ fun GuideSettingsScreen(
     val shiftHours = uiState.settings.timeShiftHours
     val syncStatus = uiState.syncStatus
 
+    RegisterTvInitialFocus(
+        key = "guide_settings",
+        focusRequester = initialFocusRequester,
+        label = "guide_shift_minus_button",
+        enabled = tvModeState.isTvMode,
+    )
+
     LaunchedEffect(tvModeState.isTvMode) {
         if (tvModeState.isTvMode) {
-            runCatching { initialFocusRequester.requestFocus() }
+            initialFocusRequester.requestFocusSafely()
         }
     }
 
@@ -192,7 +201,7 @@ fun GuideSettingsScreen(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .focusRequester(initialFocusRequester)
-                                        .tvFocusStyle(CircleShape)
+                                        .tvFocusStyle(CircleShape, focusLabel = "guide_shift_minus_button")
                                         .testTag("guide_shift_minus_button"),
                                 ) {
                                     Icon(
@@ -230,6 +239,7 @@ fun GuideSettingsScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvFocusStyle(RoundedCornerShape(12.dp), focusLabel = "guide_shift_slider")
                                 .testTag("guide_shift_slider"),
                         )
 

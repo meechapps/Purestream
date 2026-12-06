@@ -72,7 +72,9 @@ import com.example.core.database.PlaylistEntity
 import com.example.core.database.PlaylistType
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import java.text.DateFormat
 import java.util.Date
@@ -97,12 +99,28 @@ fun PlaylistsScreen(
     val playlistToEditEpg = uiState.playlists.firstOrNull { it.id == playlistToEditEpgId }
     val playlistToDelete = uiState.playlists.firstOrNull { it.id == playlistToDeleteId }
 
+    if (tvModeState.isTvMode) {
+        if (uiState.playlists.isEmpty()) {
+            RegisterTvInitialFocus(
+                key = "playlists_empty",
+                focusRequester = emptyAddFocusRequester,
+                label = "playlists_empty_add_button",
+            )
+        } else {
+            RegisterTvInitialFocus(
+                key = "playlists_fab",
+                focusRequester = addFabFocusRequester,
+                label = "playlists_add_fab",
+            )
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode, uiState.playlists.isEmpty()) {
         if (!tvModeState.isTvMode) return@LaunchedEffect
         if (uiState.playlists.isEmpty()) {
-            runCatching { emptyAddFocusRequester.requestFocus() }
+            emptyAddFocusRequester.requestFocusSafely()
         } else {
-            runCatching { addFabFocusRequester.requestFocus() }
+            addFabFocusRequester.requestFocusSafely()
         }
     }
 
@@ -156,7 +174,7 @@ fun PlaylistsScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .focusRequester(addFabFocusRequester)
-                    .tvFocusStyle(RoundedCornerShape(16.dp))
+                    .tvFocusStyle(RoundedCornerShape(16.dp), focusLabel = "playlists_add_fab")
                     .testTag("playlists_add_fab"),
             ) {
                 Icon(
@@ -288,7 +306,7 @@ fun PlaylistsScreen(
                                 onClick = { showAddDialog = true },
                                 modifier = Modifier
                                     .focusRequester(emptyAddFocusRequester)
-                                    .tvFocusStyle(RoundedCornerShape(50))
+                                    .tvFocusStyle(RoundedCornerShape(50), focusLabel = "playlists_empty_add_button")
                                     .testTag("playlists_empty_add_button"),
                             ) {
                                 Icon(

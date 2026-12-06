@@ -80,6 +80,8 @@ import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.RegisterTvInitialFocus
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.data.AddonStreamsGroup
 
@@ -98,9 +100,16 @@ fun VodDetailsScreen(
     val context = LocalContext.current
     val watchFocusRequester = remember { FocusRequester() }
 
+    RegisterTvInitialFocus(
+        key = "vod_details",
+        focusRequester = watchFocusRequester,
+        label = "vod_watch_button",
+        enabled = tvModeState.isTvMode && uiState.details != null,
+    )
+
     LaunchedEffect(uiState.details?.id, tvModeState.isTvMode) {
         if (tvModeState.isTvMode && uiState.details != null) {
-            runCatching { watchFocusRequester.requestFocus() }
+            watchFocusRequester.requestFocusSafely()
         }
     }
 
@@ -728,9 +737,16 @@ private fun StreamsPickerSheetContent(
             ?.let { (addonId, idx, _) -> "${addonId}_$idx" }
     }
 
+    RegisterTvInitialFocus(
+        key = "vod_streams_sheet",
+        focusRequester = firstStreamFocusRequester,
+        label = "vod_stream_first",
+        enabled = tvModeState.isTvMode && !isLoading && firstPlayableKey != null,
+    )
+
     LaunchedEffect(tvModeState.isTvMode, isLoading, firstPlayableKey) {
         if (tvModeState.isTvMode && !isLoading && firstPlayableKey != null) {
-            runCatching { firstStreamFocusRequester.requestFocus() }
+            firstStreamFocusRequester.requestFocusSafely()
         }
     }
 
@@ -886,7 +902,7 @@ private fun StreamOptionRow(
             .fillMaxWidth()
             .alpha(if (isEnabled) 1f else 0.52f)
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape)
+            .tvFocusStyle(shape, focusLabel = stream.displayHeadline)
             .testTag(testTag),
     ) {
         Row(

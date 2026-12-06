@@ -104,12 +104,13 @@ import com.example.settings.PlaybackSettingsScreen
 import com.example.settings.PlaybackSettingsViewModel
 import com.example.settings.SettingsScreen
 import com.example.settings.SettingsViewModel
-import com.example.ui.components.TvDpadOverlay
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.TvFocusMemory
+import com.example.ui.theme.TvFocusRegistry
 import com.example.ui.theme.rememberAdaptiveLayoutInfo
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.VodDetailsScreen
@@ -185,10 +186,11 @@ fun PureStreamAppShell(
         factory = AssistantViewModel.provideFactory(
             assistantSettingsRepository = appContainer.assistantSettingsRepository,
             toolRegistry = appContainer.toolRegistry,
+            isConfigured = appContainer.isAssistantAvailable,
         ),
     )
     val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
-    val latestAssistantEnabled by rememberUpdatedState(assistantUiState.isEnabled)
+    val latestAssistantEnabled by rememberUpdatedState(assistantUiState.isEnabled && assistantUiState.isConfigured)
     var isAssistantSheetOpen by rememberSaveable { mutableStateOf(false) }
     var autoStartVoiceSignal by rememberSaveable { mutableIntStateOf(0) }
 
@@ -214,6 +216,7 @@ fun PureStreamAppShell(
     }
 
     val tvFocusMemory = remember { TvFocusMemory() }
+    val tvFocusRegistry = remember { TvFocusRegistry() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -238,6 +241,7 @@ fun PureStreamAppShell(
             LocalAdaptiveLayoutInfo provides adaptiveInfo,
             LocalTvModeState provides resolvedTvModeState,
             LocalTvFocusMemory provides tvFocusMemory,
+            LocalTvFocusRegistry provides tvFocusRegistry,
         ) {
             val safeAreaModifier = if (resolvedTvModeState.isTvMode && !isPlayerRoute) {
                 Modifier
@@ -468,12 +472,6 @@ fun PureStreamAppShell(
                     onChannelChipClick = assistantViewModel::onChannelChipClicked,
                 )
             }
-
-            if (resolvedTvModeState.isForcedTvMode) {
-                TvDpadOverlay(
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                )
-            }
         }
     }
 }
@@ -613,7 +611,7 @@ private fun TvNavRailItem(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape = itemShape)
+            .tvFocusStyle(shape = itemShape, focusLabel = testTag)
             .testTag(testTag),
     ) {
         Row(
@@ -774,6 +772,7 @@ private fun PureStreamNavHost(
                     assistantSettingsRepository = appContainer.assistantSettingsRepository,
                     developerSettingsRepository = appContainer.developerSettingsRepository,
                     channelRepository = appContainer.channelRepository,
+                    isAssistantConfigured = appContainer.isAssistantAvailable,
                 ),
             )
             SettingsScreen(

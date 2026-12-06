@@ -75,7 +75,9 @@ import com.example.core.database.VodLibraryEntity
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
 import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.data.PROVIDER_SOURCE_LABEL
 import com.example.vod.data.VodSourceFilter
@@ -104,16 +106,33 @@ fun VodScreen(
         uiState.continueWatching.isEmpty() &&
         uiState.myList.isEmpty()
 
+    if (tvModeState.isTvMode) {
+        if (isEmptyRoot && !uiState.isSettingUpBuiltInAddon) {
+            RegisterTvInitialFocus(
+                key = "vod_empty",
+                focusRequester = emptyFocusRequester,
+                label = "vod_go_to_addons",
+            )
+        } else if (!isEmptyRoot && !uiState.isLoadingHome) {
+            RegisterTvInitialFocus(
+                key = "vod_home",
+                focusRequester = modeHomeFocusRequester,
+                label = "vod_mode_home",
+            )
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode, isEmptyRoot, uiState.isSettingUpBuiltInAddon, uiState.isLoadingHome) {
         if (!tvModeState.isTvMode) return@LaunchedEffect
         if (isEmptyRoot && !uiState.isSettingUpBuiltInAddon) {
-            runCatching { emptyFocusRequester.requestFocus() }
+            emptyFocusRequester.requestFocusSafely()
         } else if (!isEmptyRoot && !uiState.isLoadingHome) {
             if (restoredPosterKey != null) {
-                runCatching { restoredPosterFocusRequester.requestFocus() }
-                    .onFailure { runCatching { modeHomeFocusRequester.requestFocus() } }
+                if (!restoredPosterFocusRequester.requestFocusSafely()) {
+                    modeHomeFocusRequester.requestFocusSafely()
+                }
             } else {
-                runCatching { modeHomeFocusRequester.requestFocus() }
+                modeHomeFocusRequester.requestFocusSafely()
             }
         }
     }
@@ -1072,7 +1091,7 @@ private fun ContinueWatchingCard(
         modifier = modifier
             .width(width)
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape, onFocused = onFocused)
+            .tvFocusStyle(shape, focusLabel = entry.name, onFocused = onFocused)
             .testTag("vod_continue_${entry.metaId}"),
     ) {
         Column {
@@ -1172,7 +1191,7 @@ private fun PosterCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = baseModifier
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape, onFocused = onFocused)
+            .tvFocusStyle(shape, focusLabel = title, onFocused = onFocused)
             .testTag(testTag),
     ) {
         Column {
@@ -1277,7 +1296,7 @@ private fun VodModeChip(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
-            .tvFocusStyle(RoundedCornerShape(12.dp))
+            .tvFocusStyle(RoundedCornerShape(12.dp), focusLabel = testTag)
             .testTag(testTag),
     )
 }

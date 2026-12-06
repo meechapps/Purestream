@@ -69,7 +69,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.addons.data.RegisteredAddon
 import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,9 +87,16 @@ fun AddonsSettingsScreen(
     val addFabFocusRequester = remember { FocusRequester() }
     val urlInputFocusRequester = remember { FocusRequester() }
 
+    RegisterTvInitialFocus(
+        key = "addons_settings",
+        focusRequester = addFabFocusRequester,
+        label = "addons_add_fab",
+        enabled = tvModeState.isTvMode && !uiState.isAddDialogOpen,
+    )
+
     LaunchedEffect(tvModeState.isTvMode, uiState.isAddDialogOpen) {
         if (tvModeState.isTvMode && !uiState.isAddDialogOpen) {
-            runCatching { addFabFocusRequester.requestFocus() }
+            addFabFocusRequester.requestFocusSafely()
         }
     }
 
@@ -151,7 +160,7 @@ fun AddonsSettingsScreen(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .focusRequester(addFabFocusRequester)
-                    .tvFocusStyle(RoundedCornerShape(18.dp))
+                    .tvFocusStyle(RoundedCornerShape(18.dp), focusLabel = "addons_add_fab")
                     .testTag("addons_add_fab"),
             )
         },
@@ -230,7 +239,7 @@ fun AddonsSettingsScreen(
                     )
                     LaunchedEffect(tvModeState.isTvMode) {
                         if (tvModeState.isTvMode) {
-                            runCatching { urlInputFocusRequester.requestFocus() }
+                            urlInputFocusRequester.requestFocusSafely()
                         }
                     }
                     val fieldShape = RoundedCornerShape(14.dp)
