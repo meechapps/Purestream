@@ -335,6 +335,7 @@ class PlaylistRepository(
                     isFavorite = saved.isFavorite,
                     lastWatchedAt = saved.lastWatchedAt,
                     manualGuideChannelId = saved.manualGuideChannelId,
+                    isHidden = saved.isHidden,
                 )
             } else {
                 channel

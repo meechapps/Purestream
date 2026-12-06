@@ -81,6 +81,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -91,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
@@ -99,6 +102,8 @@ import com.example.ui.theme.tvFocusStyle
 @Composable
 fun AssistantSheet(
     uiState: AssistantUiState,
+    autoStartListeningSignal: Int = 0,
+    onConsumeAutoStartListening: () -> Unit = {},
     onDismiss: () -> Unit,
     onInputChanged: (String) -> Unit,
     onSendClick: () -> Unit,
@@ -113,7 +118,10 @@ fun AssistantSheet(
 ) {
     val context = LocalContext.current
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
+    val tvModeState = LocalTvModeState.current
     val listState = rememberLazyListState()
+    val micFocusRequester = remember { FocusRequester() }
+    val disclosureFocusRequester = remember { FocusRequester() }
 
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
@@ -221,14 +229,51 @@ fun AssistantSheet(
         }
     }
 
-    if (adaptiveInfo.isWideScreen) {
+    LaunchedEffect(autoStartListeningSignal, uiState.hasAcknowledgedDisclosure) {
+        if (autoStartListeningSignal > 0 && uiState.hasAcknowledgedDisclosure) {
+            onConsumeAutoStartListening()
+            if (!uiState.isListening) {
+                handleMicTap()
+            }
+        }
+    }
+
+    LaunchedEffect(tvModeState.isTvMode, uiState.hasAcknowledgedDisclosure) {
+        if (tvModeState.isTvMode) {
+            if (uiState.hasAcknowledgedDisclosure) {
+                runCatching { micFocusRequester.requestFocus() }
+            } else {
+                runCatching { disclosureFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    if (adaptiveInfo.isWideScreen || tvModeState.isTvMode) {
         BackHandler(onBack = dismissPanel)
-        val sidePanelWidth = (adaptiveInfo.availableWidth * 0.40f).coerceIn(300.dp, 560.dp)
-        val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        val sidePanelWidth = if (tvModeState.isTvMode) {
+            (adaptiveInfo.availableWidth * 0.48f).coerceIn(380.dp, 620.dp)
+        } else {
+            (adaptiveInfo.availableWidth * 0.40f).coerceIn(300.dp, 560.dp)
+        }
+        val panelShape = if (tvModeState.isTvMode) {
+            RoundedCornerShape(24.dp)
+        } else {
+            RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        }
 
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .then(
+                    if (tvModeState.isTvMode) {
+                        Modifier.padding(
+                            horizontal = tvModeState.safeHorizontalMargin,
+                            vertical = tvModeState.safeVerticalMargin,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .testTag("assistant_side_panel_container"),
         ) {
             Box(
@@ -252,10 +297,16 @@ fun AssistantSheet(
                     .align(Alignment.CenterEnd)
                     .width(sidePanelWidth)
                     .fillMaxHeight()
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(
-                            WindowInsetsSides.Vertical + WindowInsetsSides.End,
-                        ),
+                    .then(
+                        if (tvModeState.isTvMode) {
+                            Modifier
+                        } else {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Vertical + WindowInsetsSides.End,
+                                ),
+                            )
+                        },
                     )
                     .imePadding()
                     .testTag("assistant_side_panel"),
@@ -266,6 +317,9 @@ fun AssistantSheet(
                         listState = listState,
                         fillAvailableHeight = true,
                         showCloseButton = true,
+                        micFocusRequester = micFocusRequester,
+                        disclosureFocusRequester = disclosureFocusRequester,
+                        isTvMode = tvModeState.isTvMode,
                         onCloseClick = dismissPanel,
                         onInputChanged = onInputChanged,
                         onSendClick = onSendClick,
@@ -298,6 +352,9 @@ fun AssistantSheet(
                     listState = listState,
                     fillAvailableHeight = false,
                     showCloseButton = false,
+                    micFocusRequester = micFocusRequester,
+                    disclosureFocusRequester = disclosureFocusRequester,
+                    isTvMode = false,
                     onCloseClick = dismissPanel,
                     onInputChanged = onInputChanged,
                     onSendClick = onSendClick,
@@ -318,6 +375,9 @@ private fun ColumnScope.AssistantPanelBody(
     listState: LazyListState,
     fillAvailableHeight: Boolean,
     showCloseButton: Boolean,
+    micFocusRequester: FocusRequester,
+    disclosureFocusRequester: FocusRequester,
+    isTvMode: Boolean,
     onCloseClick: () -> Unit,
     onInputChanged: (String) -> Unit,
     onSendClick: () -> Unit,
@@ -414,6 +474,7 @@ private fun ColumnScope.AssistantPanelBody(
         ) {
             DisclosureNoticeCard(
                 onContinue = onAcknowledgeDisclosure,
+                buttonFocusRequester = disclosureFocusRequester,
                 modifier = Modifier.padding(20.dp),
             )
         }
@@ -670,7 +731,8 @@ private fun ColumnScope.AssistantPanelBody(
                     },
                 ),
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(if (isTvMode) 56.dp else 48.dp)
+                    .focusRequester(micFocusRequester)
                     .tvFocusStyle(CircleShape)
                     .testTag("assistant_mic_button"),
             ) {
@@ -731,6 +793,7 @@ private fun ColumnScope.AssistantPanelBody(
 @Composable
 private fun DisclosureNoticeCard(
     onContinue: () -> Unit,
+    buttonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -776,6 +839,7 @@ private fun DisclosureNoticeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
+                    .focusRequester(buttonFocusRequester)
                     .tvFocusStyle(RoundedCornerShape(14.dp))
                     .testTag("assistant_disclosure_continue_button"),
             ) {

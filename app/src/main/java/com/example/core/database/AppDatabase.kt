@@ -15,8 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProgrammeEntity::class,
         AddonEntity::class,
         VodLibraryEntity::class,
+        ProviderVodCategoryEntity::class,
+        ProviderVodItemEntity::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun guideDao(): GuideDao
     abstract fun addonDao(): AddonDao
     abstract fun vodLibraryDao(): VodLibraryDao
+    abstract fun providerVodDao(): ProviderVodDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -144,13 +147,101 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlists ADD COLUMN vodLastUpdatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN vodMovieCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN vodSeriesCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN vodLastError TEXT")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS provider_vod_categories (
+                        playlistId INTEGER NOT NULL,
+                        mediaType TEXT NOT NULL,
+                        categoryId TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(playlistId, mediaType, categoryId),
+                        FOREIGN KEY(playlistId) REFERENCES playlists(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_categories_playlistId_mediaType_sortOrder ON provider_vod_categories(playlistId, mediaType, sortOrder)",
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS provider_vod_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        playlistId INTEGER NOT NULL,
+                        mediaType TEXT NOT NULL,
+                        remoteId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        normalizedTitle TEXT NOT NULL,
+                        year TEXT NOT NULL DEFAULT '',
+                        posterUrl TEXT NOT NULL DEFAULT '',
+                        backdropUrl TEXT NOT NULL DEFAULT '',
+                        categoryId TEXT NOT NULL DEFAULT '',
+                        categoryName TEXT NOT NULL DEFAULT 'Uncategorized',
+                        containerExtension TEXT NOT NULL DEFAULT '',
+                        rating TEXT NOT NULL DEFAULT '',
+                        plot TEXT NOT NULL DEFAULT '',
+                        cast TEXT NOT NULL DEFAULT '',
+                        genres TEXT NOT NULL DEFAULT '',
+                        imdbId TEXT NOT NULL DEFAULT '',
+                        tmdbId TEXT NOT NULL DEFAULT '',
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        addedAt INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(playlistId) REFERENCES playlists(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_provider_vod_items_playlistId_mediaType_remoteId ON provider_vod_items(playlistId, mediaType, remoteId)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_mediaType_categoryName_sortOrder ON provider_vod_items(mediaType, categoryName, sortOrder)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_playlistId_mediaType_sortOrder ON provider_vod_items(playlistId, mediaType, sortOrder)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_normalizedTitle_year ON provider_vod_items(normalizedTitle, year)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_imdbId ON provider_vod_items(imdbId)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_tmdbId ON provider_vod_items(tmdbId)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_provider_vod_items_title ON provider_vod_items(title)",
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE channels ADD COLUMN isHidden INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_channels_isHidden ON channels(isHidden)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "purestream.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                )
                 .build()
         }
     }

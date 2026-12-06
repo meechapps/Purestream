@@ -140,7 +140,7 @@ class GeminiAssistantClient internal constructor(
                 Guidelines:
                 - Live TV: call search_channels to find channels, and play_channel using its numeric channel_id to start playback.
                 - TV Guide: call search_guide or whats_on_now to answer what is on TV now or upcoming, and play_channel when the user asks to watch a programme.
-                - Movies & Series (VOD addons): call search_titles to search movies/series, get_title_details for year/rating/cast/description/seasons, list_streams(id, season, episode) to see playable streams, and play_stream(index) to start playing the chosen stream.
+                - Movies & Series (addons and provider VOD): call search_titles to search movies/series across both sources, get_title_details for year/rating/cast/description/seasons, list_streams(id, season, episode) to see playable streams (including from your provider), and play_stream(index) to start playing the chosen stream.
                 - If a search returns 0 matches, clearly tell the user no matches were found and suggest checking Playlists or Addons.
                 - If several Live TV channels match, keep your reply short and invite the user to tap one of the channel chips below your message or tell you which to play.
                 - If the user asks to open a screen (live, guide, vod, favorites, settings, playlists), call open_screen.

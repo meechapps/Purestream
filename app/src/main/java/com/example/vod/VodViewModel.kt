@@ -11,12 +11,18 @@ import com.example.addons.data.StremioMetaItem
 import com.example.core.database.VodLibraryEntity
 import com.example.vod.data.DiscoverCatalogChoice
 import com.example.vod.data.HomeCatalogRow
+import com.example.vod.data.ProviderVodRepository
+import com.example.vod.data.ProviderVodSyncStatus
 import com.example.vod.data.VodRepository
+import com.example.vod.data.VodSourceFilter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,8 +35,12 @@ enum class VodBrowseMode {
 
 data class VodUiState(
     val hasEnabledAddons: Boolean = false,
+    val hasXtreamPlaylists: Boolean = false,
+    val totalProviderVodCount: Int = 0,
+    val providerSyncStatus: ProviderVodSyncStatus = ProviderVodSyncStatus(),
     val isSettingUpBuiltInAddon: Boolean = false,
     val builtInSetupError: String? = null,
+    val sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
     val mode: VodBrowseMode = VodBrowseMode.HOME,
     val continueWatching: List<VodLibraryEntity> = emptyList(),
     val myList: List<VodLibraryEntity> = emptyList(),
@@ -56,6 +66,7 @@ data class VodUiState(
 class VodViewModel(
     private val addonRepository: AddonRepository,
     private val vodRepository: VodRepository,
+    private val providerVodRepository: ProviderVodRepository? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalVodState())
@@ -68,13 +79,41 @@ class VodViewModel(
         addonRepository.builtInSeedError,
     ) { isSeeding, error -> isSeeding to error }
 
-    val uiState: StateFlow<VodUiState> = combine(
+    private val providerMetaFlow = combine(
+        providerVodRepository?.hasXtreamPlaylists ?: flowOf(false),
+        providerVodRepository?.totalProviderVodCount ?: flowOf(0),
+        providerVodRepository?.syncStatus ?: MutableStateFlow(ProviderVodSyncStatus()),
+    ) { hasXtream, totalCount, syncStatus ->
+        Triple(hasXtream, totalCount, syncStatus)
+    }
+
+    private val sourceStateFlow = combine(
         addonRepository.enabledAddons,
         builtInSetupFlow,
+        providerMetaFlow,
+    ) { enabledAddons, (isSeeding, seedError), (hasXtream, totalCount, syncStatus) ->
+        SourceSnapshot(
+            hasEnabledAddons = enabledAddons.isNotEmpty(),
+            isSettingUpBuiltInAddon = isSeeding,
+            builtInSetupError = seedError,
+            hasXtreamPlaylists = hasXtream,
+            totalProviderVodCount = totalCount,
+            providerSyncStatus = syncStatus,
+        )
+    }
+
+    private val libraryFlow = combine(
         vodRepository.observeContinueWatching(),
         vodRepository.observeMyList(),
+    ) { continueWatching, myList ->
+        continueWatching to myList
+    }
+
+    val uiState: StateFlow<VodUiState> = combine(
+        sourceStateFlow,
+        libraryFlow,
         localState,
-    ) { enabledAddons, (isSeeding, seedError), continueWatching, myList, local ->
+    ) { sources, (continueWatching, myList), local ->
         val filteredCatalogs = if (local.selectedType.isNullOrBlank()) {
             local.discoverCatalogs
         } else {
@@ -84,9 +123,13 @@ class VodViewModel(
             ?: filteredCatalogs.firstOrNull()
 
         VodUiState(
-            hasEnabledAddons = enabledAddons.isNotEmpty(),
-            isSettingUpBuiltInAddon = isSeeding,
-            builtInSetupError = seedError,
+            hasEnabledAddons = sources.hasEnabledAddons,
+            hasXtreamPlaylists = sources.hasXtreamPlaylists,
+            totalProviderVodCount = sources.totalProviderVodCount,
+            providerSyncStatus = sources.providerSyncStatus,
+            isSettingUpBuiltInAddon = sources.isSettingUpBuiltInAddon,
+            builtInSetupError = sources.builtInSetupError,
+            sourceFilter = local.sourceFilter,
             mode = local.mode,
             continueWatching = continueWatching,
             myList = myList,
@@ -122,8 +165,20 @@ class VodViewModel(
 
     init {
         viewModelScope.launch {
-            addonRepository.enabledAddons.collect { enabled ->
-                if (enabled.isNotEmpty()) {
+            providerVodRepository?.refreshIfStale()
+        }
+        viewModelScope.launch {
+            val isProviderSyncingFlow = (providerVodRepository?.syncStatus ?: MutableStateFlow(ProviderVodSyncStatus()))
+                .map { it.isSyncing }
+                .distinctUntilChanged()
+            combine(
+                addonRepository.enabledAddons,
+                providerVodRepository?.hasXtreamPlaylists ?: flowOf(false),
+                isProviderSyncingFlow,
+            ) { enabled, hasXtream, isSyncing ->
+                Triple(enabled.isNotEmpty(), hasXtream, isSyncing)
+            }.distinctUntilChanged().collect { (hasAddons, hasXtream, _) ->
+                if (hasAddons || hasXtream) {
                     loadHomeAndDiscoverSetup(bypassCache = false)
                 } else {
                     localState.update {
@@ -140,6 +195,22 @@ class VodViewModel(
         }
     }
 
+    fun selectSourceFilter(sourceFilter: VodSourceFilter) {
+        if (localState.value.sourceFilter == sourceFilter) return
+        localState.update {
+            it.copy(
+                sourceFilter = sourceFilter,
+                selectedType = null,
+                selectedCatalogKey = null,
+                selectedGenre = null,
+            )
+        }
+        loadHomeAndDiscoverSetup(bypassCache = false)
+        if (localState.value.mode == VodBrowseMode.SEARCH && localState.value.hasExecutedSearch) {
+            submitSearch()
+        }
+    }
+
     fun selectMode(mode: VodBrowseMode) {
         localState.update { it.copy(mode = mode) }
         if (mode == VodBrowseMode.DISCOVER && localState.value.discoverItems.isEmpty()) {
@@ -148,6 +219,12 @@ class VodViewModel(
     }
 
     fun refreshHome() {
+        val state = uiState.value
+        if (state.hasXtreamPlaylists && state.sourceFilter != VodSourceFilter.ADDONS) {
+            viewModelScope.launch {
+                providerVodRepository?.refreshAllProviderLibraries()
+            }
+        }
         loadHomeAndDiscoverSetup(bypassCache = true)
     }
 
@@ -172,6 +249,7 @@ class VodViewModel(
             }
             return
         }
+        val activeSource = localState.value.sourceFilter
         searchJob?.cancel()
         localState.update {
             it.copy(
@@ -181,7 +259,10 @@ class VodViewModel(
             )
         }
         searchJob = viewModelScope.launch {
-            val (results, statuses) = vodRepository.searchCatalogs(query = cleanQuery)
+            val (results, statuses) = vodRepository.searchCatalogs(
+                query = cleanQuery,
+                sourceFilter = activeSource,
+            )
             localState.update {
                 it.copy(
                     searchResults = results,
@@ -244,12 +325,20 @@ class VodViewModel(
         }
     }
 
+    fun dismissProviderSyncError() {
+        providerVodRepository?.clearSyncError()
+    }
+
     private fun loadHomeAndDiscoverSetup(bypassCache: Boolean) {
+        val filter = localState.value.sourceFilter
         homeJob?.cancel()
         localState.update { it.copy(isLoadingHome = true) }
         homeJob = viewModelScope.launch {
-            val catalogs = vodRepository.getDiscoverCatalogChoices()
-            val homeFeed = vodRepository.loadHomeCatalogs(bypassCache = bypassCache)
+            val catalogs = vodRepository.getDiscoverCatalogChoices(sourceFilter = filter)
+            val homeFeed = vodRepository.loadHomeCatalogs(
+                sourceFilter = filter,
+                bypassCache = bypassCache,
+            )
             localState.update {
                 it.copy(
                     homeRows = homeFeed.rows,
@@ -273,7 +362,17 @@ class VodViewModel(
         }
         val activeCatalog = filtered.firstOrNull { it.key == current.selectedCatalogKey }
             ?: filtered.firstOrNull()
-            ?: return
+        if (activeCatalog == null) {
+            localState.update {
+                it.copy(
+                    discoverItems = emptyList(),
+                    isLoadingDiscover = false,
+                    discoverError = null,
+                    canLoadMoreDiscover = false,
+                )
+            }
+            return
+        }
 
         discoverJob?.cancel()
         val skip = if (reset) 0 else current.discoverItems.size
@@ -297,7 +396,7 @@ class VodViewModel(
                     val merged = if (reset) {
                         pageItems
                     } else {
-                        (state.discoverItems + pageItems).distinctBy { "${it.type}:${it.id}" }
+                        (state.discoverItems + pageItems).distinctBy { "${it.sourceLabel}:${it.type}:${it.id}" }
                     }
                     state.copy(
                         discoverItems = merged,
@@ -319,7 +418,17 @@ class VodViewModel(
         }
     }
 
+    private data class SourceSnapshot(
+        val hasEnabledAddons: Boolean,
+        val isSettingUpBuiltInAddon: Boolean,
+        val builtInSetupError: String?,
+        val hasXtreamPlaylists: Boolean,
+        val totalProviderVodCount: Int,
+        val providerSyncStatus: ProviderVodSyncStatus,
+    )
+
     private data class LocalVodState(
+        val sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
         val mode: VodBrowseMode = VodBrowseMode.HOME,
         val homeRows: List<HomeCatalogRow> = emptyList(),
         val homeStatuses: List<AddonStatusItem> = emptyList(),
@@ -343,12 +452,14 @@ class VodViewModel(
         fun provideFactory(
             addonRepository: AddonRepository,
             vodRepository: VodRepository,
+            providerVodRepository: ProviderVodRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
                     VodViewModel(
                         addonRepository = addonRepository,
                         vodRepository = vodRepository,
+                        providerVodRepository = providerVodRepository,
                     )
                 }
             }

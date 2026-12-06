@@ -12,7 +12,8 @@ interface ChannelDao {
         """
         SELECT groupTitle, COUNT(*) AS channelCount
         FROM channels
-        WHERE (:query = '' OR groupTitle LIKE '%' || :query || '%')
+        WHERE isHidden = 0
+          AND (:query = '' OR groupTitle LIKE '%' || :query || '%')
         GROUP BY groupTitle
         ORDER BY groupTitle COLLATE NOCASE ASC
         """,
@@ -23,7 +24,8 @@ interface ChannelDao {
         """
         SELECT groupTitle, COUNT(*) AS channelCount
         FROM channels
-        WHERE (:query = '' OR groupTitle LIKE '%' || :query || '%')
+        WHERE isHidden = 0
+          AND (:query = '' OR groupTitle LIKE '%' || :query || '%')
         GROUP BY groupTitle
         ORDER BY groupTitle COLLATE NOCASE ASC
         LIMIT :limit
@@ -31,13 +33,16 @@ interface ChannelDao {
     )
     suspend fun searchGroups(query: String, limit: Int = 50): List<ChannelGroupSummary>
 
-    @Query("SELECT COUNT(*) FROM channels")
+    @Query("SELECT COUNT(*) FROM channels WHERE isHidden = 0")
     fun observeTotalChannelCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM channels WHERE isFavorite = 1")
+    @Query("SELECT COUNT(*) FROM channels WHERE isHidden = 1")
+    fun observeHiddenChannelCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM channels WHERE isHidden = 0 AND isFavorite = 1")
     fun observeFavoriteCount(): Flow<Int>
 
-    @Query("SELECT MIN(20, COUNT(*)) FROM channels WHERE lastWatchedAt > 0")
+    @Query("SELECT MIN(20, COUNT(*)) FROM channels WHERE isHidden = 0 AND lastWatchedAt > 0")
     fun observeRecentCount(): Flow<Int>
 
     @Query("SELECT * FROM channels WHERE id = :channelId LIMIT 1")
@@ -71,7 +76,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT * FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
           AND (:query = '' OR name LIKE '%' || :query || '%')
         ORDER BY sortOrder ASC, id ASC
         LIMIT :limit OFFSET :offset
@@ -87,7 +93,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT COUNT(*) FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
           AND (:query = '' OR name LIKE '%' || :query || '%')
         """,
     )
@@ -99,7 +106,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT * FROM channels
-        WHERE isFavorite = 1
+        WHERE isHidden = 0
+          AND isFavorite = 1
           AND (:query = '' OR name LIKE '%' || :query || '%')
         ORDER BY sortOrder ASC, id ASC
         LIMIT :limit OFFSET :offset
@@ -114,7 +122,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT COUNT(*) FROM channels
-        WHERE isFavorite = 1
+        WHERE isHidden = 0
+          AND isFavorite = 1
           AND (:query = '' OR name LIKE '%' || :query || '%')
         """,
     )
@@ -124,7 +133,7 @@ interface ChannelDao {
         """
         SELECT * FROM (
             SELECT * FROM channels
-            WHERE lastWatchedAt > 0
+            WHERE isHidden = 0 AND lastWatchedAt > 0
             ORDER BY lastWatchedAt DESC, id DESC
             LIMIT 20
         )
@@ -137,6 +146,12 @@ interface ChannelDao {
     @Query("UPDATE channels SET isFavorite = :isFavorite WHERE id = :channelId")
     suspend fun setFavorite(channelId: Long, isFavorite: Boolean)
 
+    @Query("UPDATE channels SET isHidden = :isHidden WHERE id = :channelId")
+    suspend fun setHidden(channelId: Long, isHidden: Boolean)
+
+    @Query("UPDATE channels SET isHidden = 0 WHERE isHidden = 1")
+    suspend fun unhideAllChannels()
+
     @Query("UPDATE channels SET lastWatchedAt = :timestamp WHERE id = :channelId")
     suspend fun recordWatched(channelId: Long, timestamp: Long)
 
@@ -144,7 +159,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT id FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
           AND (sortOrder > :currentSortOrder OR (sortOrder = :currentSortOrder AND id > :currentId))
         ORDER BY sortOrder ASC, id ASC
         LIMIT 1
@@ -159,7 +175,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT id FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
         ORDER BY sortOrder ASC, id ASC
         LIMIT 1
         """,
@@ -169,7 +186,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT id FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
           AND (sortOrder < :currentSortOrder OR (sortOrder = :currentSortOrder AND id < :currentId))
         ORDER BY sortOrder DESC, id DESC
         LIMIT 1
@@ -184,7 +202,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT id FROM channels
-        WHERE (:groupTitle IS NULL OR groupTitle = :groupTitle)
+        WHERE isHidden = 0
+          AND (:groupTitle IS NULL OR groupTitle = :groupTitle)
         ORDER BY sortOrder DESC, id DESC
         LIMIT 1
         """,
@@ -195,7 +214,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT id FROM channels
-        WHERE isFavorite = 1
+        WHERE isHidden = 0
+          AND isFavorite = 1
           AND (sortOrder > :currentSortOrder OR (sortOrder = :currentSortOrder AND id > :currentId))
         ORDER BY sortOrder ASC, id ASC
         LIMIT 1
@@ -203,13 +223,14 @@ interface ChannelDao {
     )
     suspend fun getNextFavoriteChannelId(currentSortOrder: Int, currentId: Long): Long?
 
-    @Query("SELECT id FROM channels WHERE isFavorite = 1 ORDER BY sortOrder ASC, id ASC LIMIT 1")
+    @Query("SELECT id FROM channels WHERE isHidden = 0 AND isFavorite = 1 ORDER BY sortOrder ASC, id ASC LIMIT 1")
     suspend fun getFirstFavoriteChannelId(): Long?
 
     @Query(
         """
         SELECT id FROM channels
-        WHERE isFavorite = 1
+        WHERE isHidden = 0
+          AND isFavorite = 1
           AND (sortOrder < :currentSortOrder OR (sortOrder = :currentSortOrder AND id < :currentId))
         ORDER BY sortOrder DESC, id DESC
         LIMIT 1
@@ -217,18 +238,18 @@ interface ChannelDao {
     )
     suspend fun getPreviousFavoriteChannelId(currentSortOrder: Int, currentId: Long): Long?
 
-    @Query("SELECT id FROM channels WHERE isFavorite = 1 ORDER BY sortOrder DESC, id DESC LIMIT 1")
+    @Query("SELECT id FROM channels WHERE isHidden = 0 AND isFavorite = 1 ORDER BY sortOrder DESC, id DESC LIMIT 1")
     suspend fun getLastFavoriteChannelId(): Long?
 
-    @Query("SELECT id FROM channels WHERE lastWatchedAt > 0 ORDER BY lastWatchedAt DESC, id DESC LIMIT 20")
+    @Query("SELECT id FROM channels WHERE isHidden = 0 AND lastWatchedAt > 0 ORDER BY lastWatchedAt DESC, id DESC LIMIT 20")
     suspend fun getRecentChannelIds(): List<Long>
 
     @Query(
         """
-        SELECT streamUrl, isFavorite, lastWatchedAt, manualGuideChannelId
+        SELECT streamUrl, isFavorite, lastWatchedAt, manualGuideChannelId, isHidden
         FROM channels
         WHERE playlistId = :playlistId
-          AND (isFavorite = 1 OR lastWatchedAt > 0 OR manualGuideChannelId != '')
+          AND (isFavorite = 1 OR lastWatchedAt > 0 OR manualGuideChannelId != '' OR isHidden = 1)
         """,
     )
     suspend fun getSavedUserStatesForPlaylist(playlistId: Long): List<ChannelUserStateSnapshot>
@@ -276,7 +297,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT * FROM channels
-        WHERE (:query = '' OR name LIKE '%' || :query || '%')
+        WHERE isHidden = 0
+          AND (:query = '' OR name LIKE '%' || :query || '%')
           AND (:matchedOnly = 0 OR matchedGuideChannelId != '')
         ORDER BY CASE WHEN matchedGuideChannelId != '' THEN 0 ELSE 1 END, sortOrder ASC, id ASC
         LIMIT :limit OFFSET :offset
@@ -292,7 +314,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT COUNT(*) FROM channels
-        WHERE (:query = '' OR name LIKE '%' || :query || '%')
+        WHERE isHidden = 0
+          AND (:query = '' OR name LIKE '%' || :query || '%')
           AND (:matchedOnly = 0 OR matchedGuideChannelId != '')
         """,
     )
@@ -304,7 +327,8 @@ interface ChannelDao {
     @Query(
         """
         SELECT * FROM channels
-        WHERE name LIKE '%' || :query || '%'
+        WHERE isHidden = 0
+          AND name LIKE '%' || :query || '%'
         ORDER BY CASE WHEN matchedGuideChannelId != '' THEN 0 ELSE 1 END, sortOrder ASC, id ASC
         LIMIT :limit
         """,

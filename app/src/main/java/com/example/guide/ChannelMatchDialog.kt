@@ -35,15 +35,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.ChannelEntity
 import com.example.core.database.GuideChannelEntity
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
 
@@ -57,7 +62,15 @@ fun ChannelMatchDialog(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable(channel.id) { mutableStateOf("") }
+    val tvModeState = LocalTvModeState.current
+    val searchFocusRequester = remember { FocusRequester() }
     val fieldShape = RoundedCornerShape(14.dp)
+
+    LaunchedEffect(channel.id, tvModeState.isTvMode) {
+        if (tvModeState.isTvMode) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     LaunchedEffect(channel.id, query) {
         onSearchQueryChange(query)
@@ -124,10 +137,12 @@ fun ChannelMatchDialog(
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     shape = fieldShape,
                     colors = pureStreamTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
                         .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                         .testTag("guide_match_search_input"),
                 )

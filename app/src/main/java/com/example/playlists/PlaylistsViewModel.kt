@@ -6,10 +6,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.database.PlaylistEntity
+import com.example.core.database.PlaylistType
 import com.example.guide.data.GuideRepository
 import com.example.guide.data.GuideSyncStatus
 import com.example.playlists.data.PlaylistImportStatus
 import com.example.playlists.data.PlaylistRepository
+import com.example.vod.data.ProviderVodRepository
+import com.example.vod.data.ProviderVodSyncStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -20,22 +24,28 @@ data class PlaylistsUiState(
     val playlists: List<PlaylistEntity> = emptyList(),
     val importStatus: PlaylistImportStatus = PlaylistImportStatus(),
     val guideSyncStatus: GuideSyncStatus = GuideSyncStatus(),
+    val providerSyncStatus: ProviderVodSyncStatus = ProviderVodSyncStatus(),
 )
 
 class PlaylistsViewModel(
     private val playlistRepository: PlaylistRepository,
     private val guideRepository: GuideRepository,
+    private val providerVodRepository: ProviderVodRepository? = null,
 ) : ViewModel() {
+
+    private val emptyProviderStatus = MutableStateFlow(ProviderVodSyncStatus())
 
     val uiState: StateFlow<PlaylistsUiState> = combine(
         playlistRepository.playlists,
         playlistRepository.importStatus,
         guideRepository.syncStatus,
-    ) { playlists, status, guideStatus ->
+        providerVodRepository?.syncStatus ?: emptyProviderStatus,
+    ) { playlists, status, guideStatus, providerStatus ->
         PlaylistsUiState(
             playlists = playlists,
             importStatus = status,
             guideSyncStatus = guideStatus,
+            providerSyncStatus = providerStatus,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -72,7 +82,8 @@ class PlaylistsViewModel(
                 customEpgUrl = customEpgUrl,
             )
             if (result.isSuccess) {
-                guideRepository.refreshAllGuides()
+                launch { guideRepository.refreshAllGuides() }
+                launch { providerVodRepository?.refreshIfStale() }
             }
         }
     }
@@ -81,7 +92,11 @@ class PlaylistsViewModel(
         viewModelScope.launch {
             val result = playlistRepository.refreshPlaylist(playlistId)
             if (result.isSuccess) {
-                guideRepository.refreshGuideForPlaylist(playlistId)
+                launch { guideRepository.refreshGuideForPlaylist(playlistId) }
+                val isXtream = uiState.value.playlists.firstOrNull { it.id == playlistId }?.type == PlaylistType.XTREAM.name
+                if (isXtream) {
+                    launch { providerVodRepository?.refreshProviderLibraryForPlaylist(playlistId) }
+                }
             }
         }
     }
@@ -111,18 +126,21 @@ class PlaylistsViewModel(
     fun clearError() {
         playlistRepository.clearError()
         guideRepository.clearSyncError()
+        providerVodRepository?.clearSyncError()
     }
 
     companion object {
         fun provideFactory(
             playlistRepository: PlaylistRepository,
             guideRepository: GuideRepository,
+            providerVodRepository: ProviderVodRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
                     PlaylistsViewModel(
                         playlistRepository = playlistRepository,
                         guideRepository = guideRepository,
+                        providerVodRepository = providerVodRepository,
                     )
                 }
             }

@@ -95,9 +95,11 @@ data class PlayerUiState(
     val subtitleTracks: List<TrackOption> = emptyList(),
     val subtitlesDisabled: Boolean = true,
     val groupChannels: List<ChannelEntity> = emptyList(),
+    val channelListNowNext: Map<Long, ChannelNowNext> = emptyMap(),
     val isLoadingChannelList: Boolean = false,
     val hasMoreGroupChannels: Boolean = false,
     val nowNext: ChannelNowNext? = null,
+    val channelNumberInput: String = "",
     val currentTimeMs: Long = System.currentTimeMillis(),
 )
 
@@ -141,6 +143,7 @@ class PlayerViewModel(
     private var channelObserverJob: Job? = null
     private var channelListJob: Job? = null
     private var vodProgressJob: Job? = null
+    private var digitJumpJob: Job? = null
 
     init {
         val settings: PlaybackSettings = kotlinx.coroutines.runBlocking {
@@ -273,6 +276,7 @@ class PlayerViewModel(
     fun loadVodSession(sessionId: String) {
         retryJob?.cancel()
         channelObserverJob?.cancel()
+        digitJumpJob?.cancel()
         val spec = vodPlaybackSessionStore?.getSession(sessionId)
         if (spec == null) {
             _uiState.update {
@@ -309,6 +313,7 @@ class PlayerViewModel(
     fun loadChannel(channelId: Long) {
         retryJob?.cancel()
         vodProgressJob?.cancel()
+        digitJumpJob?.cancel()
         currentVodSpec = null
         activeVodHeaders = emptyMap()
         currentChannelId = channelId
@@ -366,6 +371,16 @@ class PlayerViewModel(
         }
     }
 
+    fun play() {
+        player.play()
+        showOverlayTemporarily()
+    }
+
+    fun pause() {
+        player.pause()
+        showOverlayTemporarily()
+    }
+
     fun togglePlayPause() {
         if (player.isPlaying) {
             player.pause()
@@ -377,10 +392,48 @@ class PlayerViewModel(
 
     fun seekTo(positionMs: Long) {
         if (!_uiState.value.isVod) return
-        val clamped = positionMs.coerceAtLeast(0L)
+        val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, maxDur)
         player.seekTo(clamped)
         _uiState.update { it.copy(positionMs = clamped) }
         showOverlayTemporarily()
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        if (!_uiState.value.isVod) return
+        val target = player.currentPosition.coerceAtLeast(0L) + deltaMs
+        seekTo(target)
+    }
+
+    fun onDigitPressed(digit: Char) {
+        if (_uiState.value.isVod || !digit.isDigit()) return
+        val updated = (_uiState.value.channelNumberInput + digit).takeLast(4)
+        _uiState.update { it.copy(channelNumberInput = updated) }
+        digitJumpJob?.cancel()
+        digitJumpJob = viewModelScope.launch {
+            delay(1500L)
+            confirmChannelNumberJump()
+        }
+    }
+
+    fun confirmChannelNumberJump() {
+        digitJumpJob?.cancel()
+        val raw = _uiState.value.channelNumberInput
+        _uiState.update { it.copy(channelNumberInput = "") }
+        val num = raw.toIntOrNull() ?: return
+        if (_uiState.value.isVod || num <= 0) return
+        val groupKey = _uiState.value.groupKey
+        viewModelScope.launch {
+            val targetId = channelRepository.getChannelIdAtNumber(
+                groupKey = groupKey,
+                oneBasedNumber = num,
+            )
+            if (targetId != null && targetId != currentChannelId) {
+                loadChannel(targetId)
+            } else {
+                showOverlayTemporarily()
+            }
+        }
     }
 
     fun zapChannel(next: Boolean) {
@@ -485,9 +538,17 @@ class PlayerViewModel(
                 limit = CHANNEL_LIST_PAGE_SIZE,
                 offset = offset,
             )
+            val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
+            val pageNowNext = runCatching {
+                guideRepository.getNowNextForChannels(
+                    channels = nextPage,
+                    timeShiftHours = shiftHours,
+                )
+            }.getOrDefault(emptyMap())
             _uiState.update { current ->
                 current.copy(
                     groupChannels = current.groupChannels + nextPage,
+                    channelListNowNext = current.channelListNowNext + pageNowNext,
                     isLoadingChannelList = false,
                     hasMoreGroupChannels = nextPage.size == CHANNEL_LIST_PAGE_SIZE,
                 )
@@ -553,9 +614,17 @@ class PlayerViewModel(
                 limit = CHANNEL_LIST_PAGE_SIZE,
                 offset = 0,
             )
+            val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
+            val pageNowNext = runCatching {
+                guideRepository.getNowNextForChannels(
+                    channels = page,
+                    timeShiftHours = shiftHours,
+                )
+            }.getOrDefault(emptyMap())
             _uiState.update {
                 it.copy(
                     groupChannels = page,
+                    channelListNowNext = pageNowNext,
                     isLoadingChannelList = false,
                     hasMoreGroupChannels = page.size == CHANNEL_LIST_PAGE_SIZE,
                 )
@@ -814,6 +883,7 @@ class PlayerViewModel(
         channelObserverJob?.cancel()
         channelListJob?.cancel()
         vodProgressJob?.cancel()
+        digitJumpJob?.cancel()
         player.release()
         super.onCleared()
     }

@@ -7,9 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.addons.data.AddonRepository
 import com.example.guide.data.GuideRepository
+import com.example.live.data.ChannelRepository
 import com.example.playlists.data.PlaylistRepository
 import com.example.settings.data.AssistantSettings
 import com.example.settings.data.AssistantSettingsRepository
+import com.example.settings.data.DeveloperSettings
+import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettings
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettings
@@ -27,6 +30,8 @@ data class SettingsUiState(
     val guideSettings: GuideSettings = GuideSettings(),
     val guideProgrammeCount: Int = 0,
     val assistantSettings: AssistantSettings = AssistantSettings(),
+    val developerSettings: DeveloperSettings = DeveloperSettings(),
+    val hiddenChannelCount: Int = 0,
 )
 
 class SettingsViewModel(
@@ -36,29 +41,38 @@ class SettingsViewModel(
     guideSettingsRepository: GuideSettingsRepository,
     guideRepository: GuideRepository,
     private val assistantSettingsRepository: AssistantSettingsRepository,
+    private val developerSettingsRepository: DeveloperSettingsRepository? = null,
+    private val channelRepository: ChannelRepository? = null,
 ) : ViewModel() {
 
     private val coreCountsFlow = combine(
         playlistRepository.playlistCount,
         addonRepository.addonCount,
         guideRepository.totalProgrammeCount,
-    ) { playlistCount, addonCount, guideProgrammeCount ->
-        Triple(playlistCount, addonCount, guideProgrammeCount)
+        channelRepository?.hiddenChannelCount ?: kotlinx.coroutines.flow.flowOf(0),
+    ) { playlistCount, addonCount, guideProgrammeCount, hiddenChannelCount ->
+        CoreCountsSnapshot(playlistCount, addonCount, guideProgrammeCount, hiddenChannelCount)
     }
+
+    private val developerFlow = developerSettingsRepository?.settings
+        ?: kotlinx.coroutines.flow.flowOf(DeveloperSettings())
 
     val uiState: StateFlow<SettingsUiState> = combine(
         coreCountsFlow,
         playbackSettingsRepository.settings,
         guideSettingsRepository.settings,
         assistantSettingsRepository.settings,
-    ) { (playlistCount, addonCount, guideProgrammeCount), playbackSettings, guideSettings, assistantSettings ->
+        developerFlow,
+    ) { counts, playbackSettings, guideSettings, assistantSettings, developerSettings ->
         SettingsUiState(
-            playlistCount = playlistCount,
-            addonCount = addonCount,
+            playlistCount = counts.playlistCount,
+            addonCount = counts.addonCount,
             playbackSettings = playbackSettings,
             guideSettings = guideSettings,
-            guideProgrammeCount = guideProgrammeCount,
+            guideProgrammeCount = counts.guideProgrammeCount,
             assistantSettings = assistantSettings,
+            developerSettings = developerSettings,
+            hiddenChannelCount = counts.hiddenChannelCount,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -72,6 +86,25 @@ class SettingsViewModel(
         }
     }
 
+    fun setForceTvMode(forced: Boolean) {
+        viewModelScope.launch {
+            developerSettingsRepository?.setForceTvMode(forced)
+        }
+    }
+
+    fun unhideAllChannels() {
+        viewModelScope.launch {
+            channelRepository?.unhideAllChannels()
+        }
+    }
+
+    private data class CoreCountsSnapshot(
+        val playlistCount: Int,
+        val addonCount: Int,
+        val guideProgrammeCount: Int,
+        val hiddenChannelCount: Int,
+    )
+
     companion object {
         fun provideFactory(
             playlistRepository: PlaylistRepository,
@@ -80,6 +113,8 @@ class SettingsViewModel(
             guideSettingsRepository: GuideSettingsRepository,
             guideRepository: GuideRepository,
             assistantSettingsRepository: AssistantSettingsRepository,
+            developerSettingsRepository: DeveloperSettingsRepository? = null,
+            channelRepository: ChannelRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -90,6 +125,8 @@ class SettingsViewModel(
                         guideSettingsRepository = guideSettingsRepository,
                         guideRepository = guideRepository,
                         assistantSettingsRepository = assistantSettingsRepository,
+                        developerSettingsRepository = developerSettingsRepository,
+                        channelRepository = channelRepository,
                     )
                 }
             }

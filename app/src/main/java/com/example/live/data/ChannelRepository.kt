@@ -29,6 +29,7 @@ class ChannelRepository(
 ) {
     val groups: Flow<List<ChannelGroupSummary>> = channelDao.observeGroups()
     val totalChannelCount: Flow<Int> = channelDao.observeTotalChannelCount()
+    val hiddenChannelCount: Flow<Int> = channelDao.observeHiddenChannelCount()
     val favoriteCount: Flow<Int> = channelDao.observeFavoriteCount()
     val recentCount: Flow<Int> = channelDao.observeRecentCount()
 
@@ -124,6 +125,32 @@ class ChannelRepository(
         val newValue = !existing.isFavorite
         channelDao.setFavorite(channelId, newValue)
         newValue
+    }
+
+    suspend fun setHidden(channelId: Long, isHidden: Boolean) = withContext(Dispatchers.IO) {
+        channelDao.setHidden(channelId, isHidden)
+    }
+
+    suspend fun unhideAllChannels() = withContext(Dispatchers.IO) {
+        channelDao.unhideAllChannels()
+    }
+
+    suspend fun getChannelIdAtNumber(
+        groupKey: String,
+        oneBasedNumber: Int,
+    ): Long? = withContext(Dispatchers.IO) {
+        if (oneBasedNumber <= 0) return@withContext null
+        val offset = oneBasedNumber - 1
+        when (groupKey) {
+            FAVORITES_GROUP_KEY -> channelDao.getFavoriteChannelsPage("", limit = 1, offset = offset)
+                .firstOrNull()?.id
+            RECENTS_GROUP_KEY -> channelDao.getRecentChannels("")
+                .getOrNull(offset)?.id
+            ALL_CHANNELS_GROUP_KEY -> channelDao.getChannelsPage(null, "", limit = 1, offset = offset)
+                .firstOrNull()?.id
+            else -> channelDao.getChannelsPage(groupKey, "", limit = 1, offset = offset)
+                .firstOrNull()?.id
+        }
     }
 
     suspend fun recordWatched(channelId: Long) = withContext(Dispatchers.IO) {

@@ -54,11 +54,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +79,7 @@ import com.example.addons.data.StremioMetaDetails
 import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.data.AddonStreamsGroup
 
@@ -88,7 +93,16 @@ fun VodDetailsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
+    val tvModeState = LocalTvModeState.current
+    val isWide = adaptiveInfo.isWideScreen || tvModeState.isTvMode
     val context = LocalContext.current
+    val watchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(uiState.details?.id, tvModeState.isTvMode) {
+        if (tvModeState.isTvMode && uiState.details != null) {
+            runCatching { watchFocusRequester.requestFocus() }
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -157,7 +171,25 @@ fun VodDetailsScreen(
             return@Scaffold
         }
 
-        if (adaptiveInfo.isWideScreen) {
+        if (uiState.playbackErrorMessage != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(innerPadding),
+            ) {
+                Text(
+                    text = uiState.playbackErrorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+
+        if (isWide) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -174,7 +206,9 @@ fun VodDetailsScreen(
                             details = details,
                             inMyList = uiState.inMyList,
                             selectedEpisode = uiState.selectedEpisode,
-                            onWatchClick = viewModel::openStreamsForCurrentSelection,
+                            isLaunchingPlayback = uiState.isLaunchingProviderPlayback,
+                            watchFocusRequester = watchFocusRequester,
+                            onWatchClick = { viewModel.onWatchClicked(onPlaySession) },
                             onToggleMyList = viewModel::toggleMyList,
                         )
                     }
@@ -199,7 +233,9 @@ fun VodDetailsScreen(
                             episodes = uiState.seasonEpisodes,
                             selectedEpisodeId = uiState.selectedEpisode?.id,
                             onSelectSeason = viewModel::selectSeason,
-                            onSelectEpisode = viewModel::openStreamsForEpisode,
+                            onSelectEpisode = { episode ->
+                                viewModel.onEpisodeClicked(episode, onPlaySession)
+                            },
                         )
                     }
                 }
@@ -216,7 +252,9 @@ fun VodDetailsScreen(
                         details = details,
                         inMyList = uiState.inMyList,
                         selectedEpisode = uiState.selectedEpisode,
-                        onWatchClick = viewModel::openStreamsForCurrentSelection,
+                        isLaunchingPlayback = uiState.isLaunchingProviderPlayback,
+                        watchFocusRequester = watchFocusRequester,
+                        onWatchClick = { viewModel.onWatchClicked(onPlaySession) },
                         onToggleMyList = viewModel::toggleMyList,
                     )
                 }
@@ -244,7 +282,7 @@ fun VodDetailsScreen(
                         EpisodeRowCard(
                             episode = episode,
                             isSelected = episode.id == uiState.selectedEpisode?.id,
-                            onClick = { viewModel.openStreamsForEpisode(episode) },
+                            onClick = { viewModel.onEpisodeClicked(episode, onPlaySession) },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
                         )
                     }
@@ -285,6 +323,8 @@ private fun DetailsBackdropAndHeader(
     details: StremioMetaDetails,
     inMyList: Boolean,
     selectedEpisode: StremioMetaVideo?,
+    isLaunchingPlayback: Boolean,
+    watchFocusRequester: FocusRequester,
     onWatchClick: () -> Unit,
     onToggleMyList: () -> Unit,
 ) {
@@ -397,6 +437,19 @@ private fun DetailsBackdropAndHeader(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.tertiary,
                     )
+                    if (details.sourceLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        ) {
+                            Text(
+                                text = details.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -406,16 +459,26 @@ private fun DetailsBackdropAndHeader(
                 ) {
                     Button(
                         onClick = onWatchClick,
+                        enabled = !isLaunchingPlayback,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .focusRequester(watchFocusRequester)
                             .tvFocusStyle(RoundedCornerShape(50))
                             .testTag("vod_watch_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        if (isLaunchingPlayback) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (selectedEpisode != null) {
@@ -652,6 +715,25 @@ private fun StreamsPickerSheetContent(
     onSelectDirectStream: (StremioStream) -> Unit,
     onOpenExternalStream: (String) -> Unit,
 ) {
+    val tvModeState = LocalTvModeState.current
+    val firstStreamFocusRequester = remember { FocusRequester() }
+    val firstPlayableKey = remember(groups) {
+        groups.asSequence()
+            .flatMap { grp ->
+                grp.streams.withIndex().asSequence().map { (idx, st) ->
+                    Triple(grp.addonId, idx, st)
+                }
+            }
+            .firstOrNull { (_, _, st) -> st.isDirectPlayable || st.isExternalOnly }
+            ?.let { (addonId, idx, _) -> "${addonId}_$idx" }
+    }
+
+    LaunchedEffect(tvModeState.isTvMode, isLoading, firstPlayableKey) {
+        if (tvModeState.isTvMode && !isLoading && firstPlayableKey != null) {
+            runCatching { firstStreamFocusRequester.requestFocus() }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -761,6 +843,7 @@ private fun StreamsPickerSheetContent(
                     items = group.streams.withIndex().toList(),
                     key = { (idx, _) -> "stream_${group.addonId}_$idx" },
                 ) { (idx, stream) ->
+                    val itemKey = "${group.addonId}_$idx"
                     StreamOptionRow(
                         stream = stream,
                         onClick = {
@@ -768,6 +851,11 @@ private fun StreamsPickerSheetContent(
                                 stream.isDirectPlayable -> onSelectDirectStream(stream)
                                 stream.isExternalOnly -> stream.externalUrl?.let(onOpenExternalStream)
                             }
+                        },
+                        modifier = if (itemKey == firstPlayableKey) {
+                            Modifier.focusRequester(firstStreamFocusRequester)
+                        } else {
+                            Modifier
                         },
                         testTag = "vod_stream_item_${group.addonId}_$idx",
                     )
@@ -782,6 +870,7 @@ private fun StreamsPickerSheetContent(
 private fun StreamOptionRow(
     stream: StremioStream,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     testTag: String,
 ) {
     val isEnabled = stream.isDirectPlayable || stream.isExternalOnly
@@ -793,7 +882,7 @@ private fun StreamOptionRow(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .alpha(if (isEnabled) 1f else 0.52f)
             .minimumInteractiveComponentSize()

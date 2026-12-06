@@ -58,6 +58,9 @@ data class StremioMetaItem(
     val rating: String = "",
     val description: String = "",
     val genres: List<String> = emptyList(),
+    val imdbId: String = "",
+    val tmdbId: String = "",
+    val sourceLabel: String = "",
 )
 
 data class StremioMetaVideo(
@@ -82,6 +85,9 @@ data class StremioMetaDetails(
     val cast: List<String> = emptyList(),
     val genres: List<String> = emptyList(),
     val videos: List<StremioMetaVideo> = emptyList(),
+    val imdbId: String = "",
+    val tmdbId: String = "",
+    val sourceLabel: String = "",
 )
 
 data class StremioSubtitleTrack(

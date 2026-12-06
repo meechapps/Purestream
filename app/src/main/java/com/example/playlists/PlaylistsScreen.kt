@@ -50,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,15 +58,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.database.PlaylistEntity
 import com.example.core.database.PlaylistType
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
@@ -80,6 +85,9 @@ fun PlaylistsScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tvModeState = LocalTvModeState.current
+    val addFabFocusRequester = remember { FocusRequester() }
+    val emptyAddFocusRequester = remember { FocusRequester() }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var playlistToRenameId by rememberSaveable { mutableStateOf<Long?>(null) }
     var playlistToEditEpgId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -88,6 +96,15 @@ fun PlaylistsScreen(
     val playlistToRename = uiState.playlists.firstOrNull { it.id == playlistToRenameId }
     val playlistToEditEpg = uiState.playlists.firstOrNull { it.id == playlistToEditEpgId }
     val playlistToDelete = uiState.playlists.firstOrNull { it.id == playlistToDeleteId }
+
+    LaunchedEffect(tvModeState.isTvMode, uiState.playlists.isEmpty()) {
+        if (!tvModeState.isTvMode) return@LaunchedEffect
+        if (uiState.playlists.isEmpty()) {
+            runCatching { emptyAddFocusRequester.requestFocus() }
+        } else {
+            runCatching { addFabFocusRequester.requestFocus() }
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -138,6 +155,7 @@ fun PlaylistsScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
+                    .focusRequester(addFabFocusRequester)
                     .tvFocusStyle(RoundedCornerShape(16.dp))
                     .testTag("playlists_add_fab"),
             ) {
@@ -154,7 +172,10 @@ fun PlaylistsScreen(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (uiState.importStatus.isImporting || uiState.guideSyncStatus.isSyncing) {
+            if (uiState.importStatus.isImporting ||
+                uiState.guideSyncStatus.isSyncing ||
+                uiState.providerSyncStatus.isSyncing
+            ) {
                 LinearProgressIndicator(
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -162,6 +183,29 @@ fun PlaylistsScreen(
                         .fillMaxWidth()
                         .testTag("playlists_loading_indicator"),
                 )
+            }
+
+            if (uiState.providerSyncStatus.isSyncing) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("playlists_vod_sync_banner"),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.vod_provider_sync_progress,
+                            uiState.providerSyncStatus.moviesImported,
+                            uiState.providerSyncStatus.seriesImported,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
             }
 
             val globalError = uiState.importStatus.lastErrorMessage
@@ -243,6 +287,7 @@ fun PlaylistsScreen(
                             Button(
                                 onClick = { showAddDialog = true },
                                 modifier = Modifier
+                                    .focusRequester(emptyAddFocusRequester)
                                     .tvFocusStyle(RoundedCornerShape(50))
                                     .testTag("playlists_empty_add_button"),
                             ) {
@@ -498,6 +543,19 @@ private fun PlaylistCard(
                                 color = MaterialTheme.colorScheme.tertiary,
                             )
                         }
+                        if (playlist.type == PlaylistType.XTREAM.name &&
+                            (playlist.vodMovieCount > 0 || playlist.vodSeriesCount > 0)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.playlists_vod_counts_meta,
+                                    playlist.vodMovieCount,
+                                    playlist.vodSeriesCount,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
 
@@ -575,6 +633,13 @@ private fun PlaylistCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            } else if (playlist.vodLastError != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = playlist.vodLastError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -630,7 +695,10 @@ private fun EditGuideUrlDialog(
                         )
                     },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
                     shape = fieldShape,
                     colors = pureStreamTextFieldColors(),
                     modifier = Modifier
@@ -696,6 +764,7 @@ private fun RenamePlaylistDialog(
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.playlists_field_name)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 shape = fieldShape,
                 colors = pureStreamTextFieldColors(),
                 modifier = Modifier

@@ -1,6 +1,17 @@
 package com.example.navigation
 
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -15,12 +26,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -33,6 +46,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -40,13 +54,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +81,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import android.net.Uri
 import com.example.AppContainer
 import com.example.R
 import com.example.addons.AddonsSettingsScreen
@@ -69,6 +89,8 @@ import com.example.assistant.AssistantSheet
 import com.example.assistant.AssistantViewModel
 import com.example.command.AppScreenTarget
 import com.example.command.CommandAction
+import com.example.guide.GuideScreen
+import com.example.guide.GuideViewModel
 import com.example.live.LiveScreen
 import com.example.live.LiveViewModel
 import com.example.live.data.ALL_CHANNELS_GROUP_KEY
@@ -76,23 +98,24 @@ import com.example.player.PlayerScreen
 import com.example.player.PlayerViewModel
 import com.example.playlists.PlaylistsScreen
 import com.example.playlists.PlaylistsViewModel
+import com.example.settings.GuideSettingsScreen
+import com.example.settings.GuideSettingsViewModel
 import com.example.settings.PlaybackSettingsScreen
 import com.example.settings.PlaybackSettingsViewModel
 import com.example.settings.SettingsScreen
 import com.example.settings.SettingsViewModel
+import com.example.ui.components.TvDpadOverlay
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.TvFocusMemory
 import com.example.ui.theme.rememberAdaptiveLayoutInfo
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.VodDetailsScreen
 import com.example.vod.VodDetailsViewModel
 import com.example.vod.VodScreen
 import com.example.vod.VodViewModel
-
-import com.example.guide.GuideScreen
-import com.example.guide.GuideViewModel
-import com.example.settings.GuideSettingsScreen
-import com.example.settings.GuideSettingsViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,8 +124,11 @@ fun PureStreamAppShell(
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
+    val tvModeState = LocalTvModeState.current
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val currentRoute = currentDestination?.route
+    val isPlayerRoute = currentRoute == ROUTE_PLAYER || currentRoute == ROUTE_VOD_PLAYER
     val destinations = TopLevelDestination.entries
     val showTopLevelChrome = destinations.any { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
@@ -162,11 +188,22 @@ fun PureStreamAppShell(
         ),
     )
     val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
+    val latestAssistantEnabled by rememberUpdatedState(assistantUiState.isEnabled)
     var isAssistantSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var autoStartVoiceSignal by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(assistantUiState.isEnabled) {
         if (!assistantUiState.isEnabled) {
             isAssistantSheetOpen = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        appContainer.assistKeyEvents.collect {
+            if (latestAssistantEnabled) {
+                isAssistantSheetOpen = true
+                autoStartVoiceSignal++
+            }
         }
     }
 
@@ -176,20 +213,50 @@ fun PureStreamAppShell(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val adaptiveInfo = rememberAdaptiveLayoutInfo(
-            availableWidth = maxWidth,
-            availableHeight = maxHeight,
-        )
-        val useNavigationRail = adaptiveInfo.isWideScreen
+    val tvFocusMemory = remember { TvFocusMemory() }
 
-        CompositionLocalProvider(LocalAdaptiveLayoutInfo provides adaptiveInfo) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        val safeHorizontalMargin = if (tvModeState.isTvMode) maxWidth * 0.05f else 0.dp
+        val safeVerticalMargin = if (tvModeState.isTvMode) maxHeight * 0.05f else 0.dp
+        val resolvedTvModeState = remember(tvModeState, safeHorizontalMargin, safeVerticalMargin) {
+            tvModeState.copy(
+                safeHorizontalMargin = safeHorizontalMargin,
+                safeVerticalMargin = safeVerticalMargin,
+            )
+        }
+        val adaptiveInfo = rememberAdaptiveLayoutInfo(
+            availableWidth = maxWidth - (safeHorizontalMargin * 2),
+            availableHeight = maxHeight - (safeVerticalMargin * 2),
+        )
+        val useStandardNavigationRail = !resolvedTvModeState.isTvMode && adaptiveInfo.isWideScreen
+
+        CompositionLocalProvider(
+            LocalAdaptiveLayoutInfo provides adaptiveInfo,
+            LocalTvModeState provides resolvedTvModeState,
+            LocalTvFocusMemory provides tvFocusMemory,
+        ) {
+            val safeAreaModifier = if (resolvedTvModeState.isTvMode && !isPlayerRoute) {
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = safeHorizontalMargin, vertical = safeVerticalMargin)
+            } else {
+                Modifier.fillMaxSize()
+            }
+
             Scaffold(
-                modifier = Modifier.fillMaxSize(),
+                modifier = safeAreaModifier,
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = if (resolvedTvModeState.isTvMode) {
+                    WindowInsets(0, 0, 0, 0)
+                } else {
+                    WindowInsets.safeDrawing
+                },
                 floatingActionButton = {
-                    if (showTopLevelChrome && assistantUiState.isEnabled) {
+                    if (showTopLevelChrome && assistantUiState.isEnabled && !resolvedTvModeState.isTvMode) {
                         FloatingActionButton(
                             onClick = { isAssistantSheetOpen = true },
                             shape = CircleShape,
@@ -208,7 +275,7 @@ fun PureStreamAppShell(
                     }
                 },
                 topBar = {
-                    if (showTopLevelChrome) {
+                    if (showTopLevelChrome && !resolvedTvModeState.isTvMode) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -238,7 +305,7 @@ fun PureStreamAppShell(
                     }
                 },
                 bottomBar = {
-                    if (showTopLevelChrome && !useNavigationRail) {
+                    if (showTopLevelChrome && !useStandardNavigationRail && !resolvedTvModeState.isTvMode) {
                         val navItemColors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -293,7 +360,7 @@ fun PureStreamAppShell(
                     }
                 },
             ) { innerPadding ->
-                val contentModifier = if (showTopLevelChrome) {
+                val contentModifier = if (showTopLevelChrome && !resolvedTvModeState.isTvMode) {
                     Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -302,7 +369,18 @@ fun PureStreamAppShell(
                 }
 
                 Row(modifier = contentModifier) {
-                    if (showTopLevelChrome && useNavigationRail) {
+                    if (showTopLevelChrome && resolvedTvModeState.isTvMode) {
+                        TvCollapsingNavRail(
+                            destinations = destinations,
+                            isDestinationSelected = { destination ->
+                                currentDestination?.hierarchy?.any { it.route == destination.route } == true
+                            },
+                            showAssistantItem = assistantUiState.isEnabled,
+                            onDestinationClick = navigateToTab,
+                            onAssistantClick = { isAssistantSheetOpen = true },
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                    } else if (showTopLevelChrome && useStandardNavigationRail) {
                         val railItemColors = NavigationRailItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -376,6 +454,8 @@ fun PureStreamAppShell(
             if (isAssistantSheetOpen && assistantUiState.isEnabled) {
                 AssistantSheet(
                     uiState = assistantUiState,
+                    autoStartListeningSignal = autoStartVoiceSignal,
+                    onConsumeAutoStartListening = { autoStartVoiceSignal = 0 },
                     onDismiss = { isAssistantSheetOpen = false },
                     onInputChanged = assistantViewModel::onInputChanged,
                     onSendClick = assistantViewModel::sendCurrentInput,
@@ -387,6 +467,190 @@ fun PureStreamAppShell(
                     onAcknowledgeDisclosure = assistantViewModel::acknowledgeDisclosure,
                     onChannelChipClick = assistantViewModel::onChannelChipClicked,
                 )
+            }
+
+            if (resolvedTvModeState.isForcedTvMode) {
+                TvDpadOverlay(
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvCollapsingNavRail(
+    destinations: List<TopLevelDestination>,
+    isDestinationSelected: (TopLevelDestination) -> Boolean,
+    showAssistantItem: Boolean,
+    onDestinationClick: (TopLevelDestination) -> Unit,
+    onAssistantClick: () -> Unit,
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        targetValue = if (isExpanded) 232.dp else 76.dp,
+        animationSpec = spring(),
+        label = "tv_collapsing_rail_width",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .width(railWidth)
+            .fillMaxHeight()
+            .onFocusChanged { isExpanded = it.hasFocus }
+            .focusGroup()
+            .testTag("tv_collapsing_nav_rail"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.LiveTv,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally(),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            destinations.forEach { destination ->
+                val selected = isDestinationSelected(destination)
+                val label = stringResource(destination.labelResId)
+                TvNavRailItem(
+                    icon = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                    label = label,
+                    selected = selected,
+                    expanded = isExpanded,
+                    onClick = { onDestinationClick(destination) },
+                    testTag = destination.testTag,
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            if (showAssistantItem) {
+                TvNavRailItem(
+                    icon = Icons.Outlined.AutoAwesome,
+                    label = stringResource(R.string.tv_nav_assistant),
+                    selected = false,
+                    expanded = isExpanded,
+                    onClick = onAssistantClick,
+                    testTag = "tv_nav_assistant",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvNavRailItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val itemShape = RoundedCornerShape(14.dp)
+    Surface(
+        onClick = onClick,
+        shape = itemShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .tvFocusStyle(shape = itemShape)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
+                modifier = Modifier.size(26.dp),
+            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -462,6 +726,7 @@ private fun PureStreamNavHost(
                 factory = VodViewModel.provideFactory(
                     addonRepository = appContainer.addonRepository,
                     vodRepository = appContainer.vodRepository,
+                    providerVodRepository = appContainer.providerVodRepository,
                 ),
             )
             VodScreen(
@@ -507,6 +772,8 @@ private fun PureStreamNavHost(
                     guideSettingsRepository = appContainer.guideSettingsRepository,
                     guideRepository = appContainer.guideRepository,
                     assistantSettingsRepository = appContainer.assistantSettingsRepository,
+                    developerSettingsRepository = appContainer.developerSettingsRepository,
+                    channelRepository = appContainer.channelRepository,
                 ),
             )
             SettingsScreen(
@@ -565,6 +832,7 @@ private fun PureStreamNavHost(
                 factory = PlaylistsViewModel.provideFactory(
                     playlistRepository = appContainer.playlistRepository,
                     guideRepository = appContainer.guideRepository,
+                    providerVodRepository = appContainer.providerVodRepository,
                 ),
             )
             PlaylistsScreen(

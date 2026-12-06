@@ -90,6 +90,7 @@ object PureStreamThemeTokens {
 
 @Composable
 fun PureStreamTheme(
+    isTvMode: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
@@ -97,7 +98,7 @@ fun PureStreamTheme(
     ) {
         MaterialTheme(
             colorScheme = PureStreamDarkColorScheme,
-            typography = PureStreamTypography,
+            typography = tvScaledTypography(PureStreamTypography, isTvMode),
             shapes = PureStreamShapes,
             content = content,
         )

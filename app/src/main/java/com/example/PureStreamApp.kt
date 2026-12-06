@@ -15,10 +15,14 @@ import com.example.playlists.data.M3uStreamParser
 import com.example.playlists.data.PlaylistRepository
 import com.example.playlists.data.XtreamClient
 import com.example.settings.data.AssistantSettingsRepository
+import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.vod.data.ProviderVodRepository
+import com.example.vod.data.ProviderVodWorkScheduler
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
+import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -83,6 +87,13 @@ class AppContainer(application: Application) {
         )
     }
 
+    val providerVodRepository: ProviderVodRepository by lazy {
+        ProviderVodRepository(
+            database = database,
+            xtreamClient = xtreamClient,
+        )
+    }
+
     val vodPlaybackSessionStore: VodPlaybackSessionStore by lazy {
         VodPlaybackSessionStore()
     }
@@ -93,12 +104,19 @@ class AppContainer(application: Application) {
             httpClient = stremioHttpClient,
             vodLibraryDao = database.vodLibraryDao(),
             playbackSessionStore = vodPlaybackSessionStore,
+            providerVodRepository = providerVodRepository,
         )
     }
 
     val assistantSettingsRepository: AssistantSettingsRepository by lazy {
         AssistantSettingsRepository(application)
     }
+
+    val developerSettingsRepository: DeveloperSettingsRepository by lazy {
+        DeveloperSettingsRepository(application)
+    }
+
+    val assistKeyEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
     val commandRouter: CommandRouter by lazy {
         CommandRouter(channelRepository = channelRepository)
@@ -126,6 +144,7 @@ class PureStreamApp : Application() {
         container = AppContainer(this)
         runCatching {
             GuideWorkScheduler.schedulePeriodicSync(this)
+            ProviderVodWorkScheduler.schedulePeriodicSync(this)
         }
     }
 }

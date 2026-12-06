@@ -293,6 +293,19 @@ class LiveViewModel(
         }
     }
 
+    fun hideChannel(channelId: Long) {
+        viewModelScope.launch {
+            channelRepository.setHidden(channelId = channelId, isHidden = true)
+            _pageState.update { state ->
+                val wasPresent = state.channels.any { it.id == channelId }
+                state.copy(
+                    channels = state.channels.filterNot { it.id == channelId },
+                    matchingCount = if (wasPresent) (state.matchingCount - 1).coerceAtLeast(0) else state.matchingCount,
+                )
+            }
+        }
+    }
+
     fun openMatchPicker(channel: ChannelEntity) {
         _matchTargetChannel.value = channel
         searchGuideChannels("")

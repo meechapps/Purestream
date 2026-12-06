@@ -10,6 +10,7 @@ import com.example.addons.data.StremioMetaDetails
 import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
 import com.example.addons.data.StremioSubtitleTrack
+import com.example.core.database.ProviderVodIdUtils
 import com.example.vod.data.AddonStreamsGroup
 import com.example.vod.data.VodRepository
 import kotlinx.coroutines.Job
@@ -23,6 +24,9 @@ import kotlinx.coroutines.launch
 
 data class VodDetailsUiState(
     val isLoadingDetails: Boolean = true,
+    val isProviderTitle: Boolean = false,
+    val isLaunchingProviderPlayback: Boolean = false,
+    val playbackErrorMessage: String? = null,
     val details: StremioMetaDetails? = null,
     val inMyList: Boolean = false,
     val resumePositionMs: Long = 0L,
@@ -47,6 +51,7 @@ class VodDetailsViewModel(
 
     private val localState = MutableStateFlow(LocalDetailsState())
     private var streamsJob: Job? = null
+    private val isProviderTitle: Boolean = ProviderVodIdUtils.isProviderMetaId(metaId)
 
     val uiState: StateFlow<VodDetailsUiState> = combine(
         localState,
@@ -67,6 +72,9 @@ class VodDetailsViewModel(
 
         VodDetailsUiState(
             isLoadingDetails = local.isLoadingDetails,
+            isProviderTitle = isProviderTitle,
+            isLaunchingProviderPlayback = local.isLaunchingProviderPlayback,
+            playbackErrorMessage = local.playbackErrorMessage,
             details = details,
             inMyList = libraryEntry?.inMyList == true,
             resumePositionMs = libraryEntry?.positionMs ?: 0L,
@@ -85,7 +93,7 @@ class VodDetailsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = VodDetailsUiState(),
+        initialValue = VodDetailsUiState(isProviderTitle = isProviderTitle),
     )
 
     init {
@@ -130,18 +138,39 @@ class VodDetailsViewModel(
         }
     }
 
+    fun clearPlaybackError() {
+        localState.update { it.copy(playbackErrorMessage = null) }
+    }
+
+    fun onWatchClicked(onPlaySession: (sessionId: String) -> Unit) {
+        if (isProviderTitle) {
+            playProviderSelection(episode = uiState.value.selectedEpisode, onPlaySession = onPlaySession)
+        } else {
+            openStreamsForCurrentSelection()
+        }
+    }
+
+    fun onEpisodeClicked(episode: StremioMetaVideo, onPlaySession: (sessionId: String) -> Unit) {
+        if (isProviderTitle) {
+            selectEpisode(episode)
+            playProviderSelection(episode = episode, onPlaySession = onPlaySession)
+        } else {
+            openStreamsForEpisode(episode)
+        }
+    }
+
     fun openStreamsForCurrentSelection() {
         val state = uiState.value
         val details = state.details ?: return
         val selectedEpisode = state.selectedEpisode
         val targetId = selectedEpisode?.id ?: details.id
-        openStreamsForTarget(targetId = targetId, metaType = details.type)
+        openStreamsForTarget(targetId = targetId, metaType = details.type, details = details)
     }
 
     fun openStreamsForEpisode(episode: StremioMetaVideo) {
         selectEpisode(episode)
         val details = uiState.value.details ?: return
-        openStreamsForTarget(targetId = episode.id, metaType = details.type)
+        openStreamsForTarget(targetId = episode.id, metaType = details.type, details = details)
     }
 
     fun dismissStreamSheet() {
@@ -183,7 +212,50 @@ class VodDetailsViewModel(
         }
     }
 
-    private fun openStreamsForTarget(targetId: String, metaType: String) {
+    private fun playProviderSelection(
+        episode: StremioMetaVideo?,
+        onPlaySession: (sessionId: String) -> Unit,
+    ) {
+        val state = uiState.value
+        val details = state.details ?: return
+        val targetEpisodeId = episode?.id ?: details.id
+        val resumeMs = if (state.resumeEpisodeId.isBlank() || state.resumeEpisodeId == targetEpisodeId) {
+            state.resumePositionMs
+        } else {
+            0L
+        }
+
+        localState.update {
+            it.copy(
+                isLaunchingProviderPlayback = true,
+                playbackErrorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            val spec = vodRepository.createDirectProviderPlaybackSession(
+                details = details,
+                selectedVideo = episode,
+                resumePositionMs = resumeMs,
+            )
+            if (spec != null) {
+                localState.update { it.copy(isLaunchingProviderPlayback = false) }
+                onPlaySession(spec.sessionId)
+            } else {
+                localState.update {
+                    it.copy(
+                        isLaunchingProviderPlayback = false,
+                        playbackErrorMessage = "No playable provider stream found for this selection.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openStreamsForTarget(
+        targetId: String,
+        metaType: String,
+        details: StremioMetaDetails,
+    ) {
         streamsJob?.cancel()
         localState.update {
             it.copy(
@@ -198,6 +270,7 @@ class VodDetailsViewModel(
             val result = vodRepository.loadStreamsAndSubtitles(
                 type = metaType,
                 targetId = targetId,
+                details = details,
             )
             localState.update {
                 it.copy(
@@ -212,6 +285,8 @@ class VodDetailsViewModel(
 
     private data class LocalDetailsState(
         val isLoadingDetails: Boolean = true,
+        val isLaunchingProviderPlayback: Boolean = false,
+        val playbackErrorMessage: String? = null,
         val details: StremioMetaDetails? = null,
         val selectedSeason: Int? = null,
         val selectedEpisodeId: String? = null,

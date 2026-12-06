@@ -25,6 +25,10 @@ data class PlaylistEntity(
     val epgLastUpdatedAt: Long = 0L,
     val epgProgramCount: Int = 0,
     val epgLastError: String? = null,
+    val vodLastUpdatedAt: Long = 0L,
+    val vodMovieCount: Int = 0,
+    val vodSeriesCount: Int = 0,
+    val vodLastError: String? = null,
 ) {
     val effectiveEpgUrl: String
         get() = customEpgUrl.trim().ifBlank { autoEpgUrl.trim() }

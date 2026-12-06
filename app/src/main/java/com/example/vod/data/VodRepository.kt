@@ -10,14 +10,23 @@ import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
 import com.example.addons.data.StremioSubtitleTrack
 import com.example.addons.data.StremioUrlUtils
+import com.example.core.database.ProviderVodIdUtils
 import com.example.core.database.VodLibraryDao
 import com.example.core.database.VodLibraryEntity
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.supervisorScope
 import java.util.concurrent.ConcurrentHashMap
+
+enum class VodSourceFilter {
+    ALL,
+    ADDONS,
+    PROVIDER,
+}
 
 data class HomeCatalogRow(
     val key: String,
@@ -27,6 +36,7 @@ data class HomeCatalogRow(
     val catalogName: String,
     val type: String,
     val items: List<StremioMetaItem>,
+    val isProvider: Boolean = false,
 )
 
 data class HomeFeedResult(
@@ -43,6 +53,7 @@ data class DiscoverCatalogChoice(
     val type: String,
     val genreOptions: List<String>,
     val supportsSkip: Boolean,
+    val isProvider: Boolean = false,
 )
 
 data class AddonStreamsGroup(
@@ -65,6 +76,7 @@ data class AssistantTitleSummary(
     val type: String,
     val name: String,
     val year: String,
+    val source: String = "Addon",
 )
 
 data class AssistantIndexedStream(
@@ -93,6 +105,7 @@ class VodRepository(
     private val httpClient: StremioHttpClient,
     private val vodLibraryDao: VodLibraryDao,
     private val playbackSessionStore: VodPlaybackSessionStore,
+    private val providerVodRepository: ProviderVodRepository? = null,
 ) {
     private val itemLookupCache = ConcurrentHashMap<String, StremioMetaItem>()
     private val metaDetailsCache = ConcurrentHashMap<String, StremioMetaDetails>()
@@ -171,95 +184,173 @@ class VodRepository(
         vodLibraryDao.upsert(updated)
     }
 
-    suspend fun loadHomeCatalogs(bypassCache: Boolean = false): HomeFeedResult = supervisorScope {
-        val enabled = addonRepository.getEnabledAddonEntities()
-        val tasks = mutableListOf<kotlinx.coroutines.Deferred<Pair<HomeCatalogRow?, AddonStatusItem>>>()
+    suspend fun loadHomeCatalogs(
+        sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
+        bypassCache: Boolean = false,
+    ): HomeFeedResult = supervisorScope {
+        val addonTasks = mutableListOf<Deferred<Pair<HomeCatalogRow?, AddonStatusItem>>>()
 
-        for ((entity, manifest) in enabled) {
-            if (!AddonRequestRouter.supportsResource(manifest, "catalog", manifest.types.firstOrNull() ?: "movie") &&
-                manifest.resources.none { it.name.equals("catalog", ignoreCase = true) }
-            ) {
-                continue
-            }
-            val homeCatalogs = manifest.catalogs.filter { catalog ->
-                !catalog.hasRequiredExtra &&
-                    AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id)
-            }
-            for (catalog in homeCatalogs) {
-                tasks += async {
-                    try {
-                        val items = httpClient.fetchCatalog(
-                            manifestUrl = entity.manifestUrl,
-                            type = catalog.type,
-                            catalogId = catalog.id,
-                            extras = emptyMap(),
-                            bypassCache = bypassCache,
-                        )
-                        cacheItems(items)
-                        val row = if (items.isNotEmpty()) {
-                            HomeCatalogRow(
-                                key = "${entity.id}:${catalog.type}:${catalog.id}",
+        if (sourceFilter != VodSourceFilter.PROVIDER) {
+            val enabled = addonRepository.getEnabledAddonEntities()
+            for ((entity, manifest) in enabled) {
+                if (!AddonRequestRouter.supportsResource(manifest, "catalog", manifest.types.firstOrNull() ?: "movie") &&
+                    manifest.resources.none { it.name.equals("catalog", ignoreCase = true) }
+                ) {
+                    continue
+                }
+                val homeCatalogs = manifest.catalogs.filter { catalog ->
+                    !catalog.hasRequiredExtra &&
+                        AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id)
+                }
+                for (catalog in homeCatalogs) {
+                    addonTasks += async {
+                        try {
+                            val items = httpClient.fetchCatalog(
+                                manifestUrl = entity.manifestUrl,
+                                type = catalog.type,
+                                catalogId = catalog.id,
+                                extras = emptyMap(),
+                                bypassCache = bypassCache,
+                            ).map { it.copy(sourceLabel = entity.name) }
+                            cacheItems(items)
+                            val row = if (items.isNotEmpty()) {
+                                HomeCatalogRow(
+                                    key = "${entity.id}:${catalog.type}:${catalog.id}",
+                                    addonId = entity.id,
+                                    addonName = entity.name,
+                                    catalogId = catalog.id,
+                                    catalogName = catalog.name,
+                                    type = catalog.type,
+                                    items = items,
+                                    isProvider = false,
+                                )
+                            } else {
+                                null
+                            }
+                            row to AddonStatusItem(
                                 addonId = entity.id,
                                 addonName = entity.name,
-                                catalogId = catalog.id,
-                                catalogName = catalog.name,
-                                type = catalog.type,
-                                items = items,
+                                domain = entity.domain,
+                                success = true,
+                                resultCount = items.size,
                             )
-                        } else {
-                            null
+                        } catch (t: Throwable) {
+                            null to AddonStatusItem(
+                                addonId = entity.id,
+                                addonName = entity.name,
+                                domain = entity.domain,
+                                success = false,
+                                errorMessage = StremioUrlUtils.sanitizeErrorMessage(t, entity.domain),
+                            )
                         }
-                        row to AddonStatusItem(
-                            addonId = entity.id,
-                            addonName = entity.name,
-                            domain = entity.domain,
-                            success = true,
-                            resultCount = items.size,
-                        )
-                    } catch (t: Throwable) {
-                        null to AddonStatusItem(
-                            addonId = entity.id,
-                            addonName = entity.name,
-                            domain = entity.domain,
-                            success = false,
-                            errorMessage = StremioUrlUtils.sanitizeErrorMessage(t, entity.domain),
-                        )
                     }
                 }
             }
         }
 
-        val completed = tasks.awaitAll()
+        val providerTask: Deferred<List<HomeCatalogRow>>? =
+            if (sourceFilter != VodSourceFilter.ADDONS && providerVodRepository != null) {
+                async {
+                    val rows = providerVodRepository.loadProviderHomeRows()
+                    rows.forEach { cacheItems(it.items) }
+                    rows
+                }
+            } else {
+                null
+            }
+
+        val completedAddons = addonTasks.awaitAll()
+        val providerRows = providerTask?.await().orEmpty()
+
+        val allRows = buildList {
+            if (sourceFilter == VodSourceFilter.PROVIDER) {
+                addAll(providerRows)
+            } else {
+                addAll(completedAddons.mapNotNull { it.first })
+                if (sourceFilter == VodSourceFilter.ALL) {
+                    addAll(providerRows)
+                }
+            }
+        }
+
+        val statuses = buildList {
+            addAll(completedAddons.map { it.second }.distinctBy { "${it.addonId}:${it.success}:${it.errorMessage}" })
+            if (sourceFilter != VodSourceFilter.ADDONS && providerVodRepository != null) {
+                val totalProvider = providerRows.sumOf { it.items.size }
+                if (totalProvider > 0) {
+                    add(
+                        AddonStatusItem(
+                            addonId = PROVIDER_STREAM_ADDON_ID,
+                            addonName = PROVIDER_SOURCE_LABEL,
+                            domain = "provider",
+                            success = true,
+                            resultCount = totalProvider,
+                        ),
+                    )
+                }
+            }
+        }
+
         HomeFeedResult(
-            rows = completed.mapNotNull { it.first },
-            statuses = completed.map { it.second }.distinctBy { "${it.addonId}:${it.success}:${it.errorMessage}" },
+            rows = allRows,
+            statuses = statuses,
         )
     }
 
-    suspend fun getDiscoverCatalogChoices(): List<DiscoverCatalogChoice> {
-        val enabled = addonRepository.getEnabledAddonEntities()
-        return buildList {
-            for ((entity, manifest) in enabled) {
-                for (catalog in manifest.catalogs) {
-                    if (!catalog.hasRequiredExtra &&
-                        AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id)
-                    ) {
-                        add(
-                            DiscoverCatalogChoice(
-                                key = "${entity.id}:${catalog.type}:${catalog.id}",
-                                addonId = entity.id,
-                                addonName = entity.name,
-                                catalogId = catalog.id,
-                                catalogName = catalog.name,
-                                type = catalog.type,
-                                genreOptions = catalog.genreOptions,
-                                supportsSkip = catalog.supportsSkip,
-                            ),
-                        )
+    suspend fun getDiscoverCatalogChoices(
+        sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
+    ): List<DiscoverCatalogChoice> {
+        val addonChoices = if (sourceFilter != VodSourceFilter.PROVIDER) {
+            val enabled = addonRepository.getEnabledAddonEntities()
+            buildList {
+                for ((entity, manifest) in enabled) {
+                    for (catalog in manifest.catalogs) {
+                        if (!catalog.hasRequiredExtra &&
+                            AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id)
+                        ) {
+                            add(
+                                DiscoverCatalogChoice(
+                                    key = "${entity.id}:${catalog.type}:${catalog.id}",
+                                    addonId = entity.id,
+                                    addonName = entity.name,
+                                    catalogId = catalog.id,
+                                    catalogName = catalog.name,
+                                    type = catalog.type,
+                                    genreOptions = catalog.genreOptions,
+                                    supportsSkip = catalog.supportsSkip,
+                                    isProvider = false,
+                                ),
+                            )
+                        }
                     }
                 }
             }
+        } else {
+            emptyList()
         }
+
+        val providerChoices = if (sourceFilter != VodSourceFilter.ADDONS && providerVodRepository != null) {
+            val categories = providerVodRepository.getProviderDiscoverCategories(mediaType = null)
+            val byType = categories.groupBy { it.mediaType }
+            byType.entries.map { (mediaType, cats) ->
+                val label = if (mediaType == "series") "My Provider • Series" else "My Provider • Movies"
+                DiscoverCatalogChoice(
+                    key = "provider:$mediaType",
+                    addonId = PROVIDER_STREAM_ADDON_ID,
+                    addonName = PROVIDER_SOURCE_LABEL,
+                    catalogId = "provider_$mediaType",
+                    catalogName = label,
+                    type = mediaType,
+                    genreOptions = cats.map { it.categoryName }.distinct(),
+                    supportsSkip = true,
+                    isProvider = true,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        return addonChoices + providerChoices
     }
 
     suspend fun loadDiscoverCatalogPage(
@@ -268,6 +359,21 @@ class VodRepository(
         skip: Int,
         bypassCache: Boolean = false,
     ): Result<List<StremioMetaItem>> {
+        if (choice.isProvider) {
+            val providerRepo = providerVodRepository
+                ?: return Result.success(emptyList())
+            return runCatching {
+                val (items, _) = providerRepo.loadProviderDiscoverPage(
+                    mediaType = choice.type,
+                    categoryName = genre,
+                    limit = 60,
+                    offset = skip,
+                )
+                cacheItems(items)
+                items
+            }
+        }
+
         val enabled = addonRepository.getEnabledAddonEntities()
         val targetEntity = enabled.firstOrNull { it.first.id == choice.addonId }?.first
             ?: return Result.failure(IllegalStateException("Addon is disabled or removed."))
@@ -287,7 +393,7 @@ class VodRepository(
                 catalogId = choice.catalogId,
                 extras = extras,
                 bypassCache = bypassCache,
-            )
+            ).map { it.copy(sourceLabel = targetEntity.name) }
             cacheItems(items)
             items
         }.recoverCatching { t ->
@@ -298,58 +404,112 @@ class VodRepository(
     suspend fun searchCatalogs(
         query: String,
         typeFilter: String? = null,
+        sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
     ): Pair<List<StremioMetaItem>, List<AddonStatusItem>> = supervisorScope {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return@supervisorScope emptyList<StremioMetaItem>() to emptyList()
 
-        val enabled = addonRepository.getEnabledAddonEntities()
-        val tasks = mutableListOf<kotlinx.coroutines.Deferred<Pair<List<StremioMetaItem>, AddonStatusItem>>>()
-
-        for ((entity, manifest) in enabled) {
-            val searchable = manifest.catalogs.filter { catalog ->
-                catalog.supportsSearch &&
-                    AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id) &&
-                    (typeFilter.isNullOrBlank() || catalog.type.equals(typeFilter, ignoreCase = true))
-            }
-            for (catalog in searchable) {
-                tasks += async {
-                    try {
-                        val items = httpClient.fetchCatalog(
-                            manifestUrl = entity.manifestUrl,
-                            type = catalog.type,
-                            catalogId = catalog.id,
-                            extras = mapOf("search" to cleanQuery),
-                        )
-                        cacheItems(items)
-                        items to AddonStatusItem(
-                            addonId = entity.id,
-                            addonName = entity.name,
-                            domain = entity.domain,
-                            success = true,
-                            resultCount = items.size,
-                        )
-                    } catch (t: Throwable) {
-                        emptyList<StremioMetaItem>() to AddonStatusItem(
-                            addonId = entity.id,
-                            addonName = entity.name,
-                            domain = entity.domain,
-                            success = false,
-                            errorMessage = StremioUrlUtils.sanitizeErrorMessage(t, entity.domain),
-                        )
+        val addonTasks = mutableListOf<Deferred<Pair<List<StremioMetaItem>, AddonStatusItem>>>()
+        if (sourceFilter != VodSourceFilter.PROVIDER) {
+            val enabled = addonRepository.getEnabledAddonEntities()
+            for ((entity, manifest) in enabled) {
+                val searchable = manifest.catalogs.filter { catalog ->
+                    catalog.supportsSearch &&
+                        AddonRequestRouter.supportsCatalog(manifest, catalog.type, catalog.id) &&
+                        (typeFilter.isNullOrBlank() || catalog.type.equals(typeFilter, ignoreCase = true))
+                }
+                for (catalog in searchable) {
+                    addonTasks += async {
+                        try {
+                            val items = httpClient.fetchCatalog(
+                                manifestUrl = entity.manifestUrl,
+                                type = catalog.type,
+                                catalogId = catalog.id,
+                                extras = mapOf("search" to cleanQuery),
+                            ).map { it.copy(sourceLabel = entity.name) }
+                            cacheItems(items)
+                            items to AddonStatusItem(
+                                addonId = entity.id,
+                                addonName = entity.name,
+                                domain = entity.domain,
+                                success = true,
+                                resultCount = items.size,
+                            )
+                        } catch (t: Throwable) {
+                            emptyList<StremioMetaItem>() to AddonStatusItem(
+                                addonId = entity.id,
+                                addonName = entity.name,
+                                domain = entity.domain,
+                                success = false,
+                                errorMessage = StremioUrlUtils.sanitizeErrorMessage(t, entity.domain),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        val results = tasks.awaitAll()
-        val merged = results.flatMap { it.first }
-            .distinctBy { "${it.type.lowercase()}:${it.id}" }
-        val statuses = results.map { it.second }
+        val providerTask: Deferred<Pair<List<StremioMetaItem>, AddonStatusItem?>>? =
+            if (sourceFilter != VodSourceFilter.ADDONS && providerVodRepository != null) {
+                async {
+                    val items = providerVodRepository.searchProviderItems(
+                        query = cleanQuery,
+                        mediaType = typeFilter,
+                        limit = 50,
+                    )
+                    cacheItems(items)
+                    val hasXtream = providerVodRepository.hasXtreamPlaylists.first()
+                    val status = if (hasXtream || items.isNotEmpty()) {
+                        AddonStatusItem(
+                            addonId = PROVIDER_STREAM_ADDON_ID,
+                            addonName = PROVIDER_SOURCE_LABEL,
+                            domain = "provider",
+                            success = true,
+                            resultCount = items.size,
+                        )
+                    } else {
+                        null
+                    }
+                    items to status
+                }
+            } else {
+                null
+            }
+
+        val addonResults = addonTasks.awaitAll()
+        val providerPair = providerTask?.await()
+
+        val addonItems = addonResults.flatMap { it.first }
+        val providerItems = providerPair?.first.orEmpty()
+
+        val merged = buildList {
+            if (sourceFilter == VodSourceFilter.PROVIDER) {
+                addAll(providerItems)
+            } else {
+                addAll(providerItems)
+                addAll(addonItems)
+            }
+        }.distinctBy { "${it.sourceLabel}:${it.type.lowercase()}:${it.id}" }
+
+        val statuses = buildList {
+            providerPair?.second?.let { add(it) }
+            addAll(addonResults.map { it.second })
+        }
+
         merged to statuses
     }
 
     suspend fun getMetaDetails(type: String, metaId: String): StremioMetaDetails {
         val cacheKey = VodLibraryEntity.buildMetaKey(type, metaId)
+        if (ProviderVodIdUtils.isProviderMetaId(metaId)) {
+            val providerDetails = providerVodRepository?.getProviderMetaDetails(type = type, metaId = metaId)
+            if (providerDetails != null) {
+                metaDetailsCache[cacheKey] = providerDetails
+                metaTypeHints[providerDetails.id] = providerDetails.type
+                return providerDetails
+            }
+        }
+
         val enabled = addonRepository.getEnabledAddonEntities()
         val matchingMetaAddons = enabled.filter { (_, manifest) ->
             AddonRequestRouter.supportsResource(
@@ -370,7 +530,17 @@ class VodRepository(
                     )
                 }.getOrNull()
                 if (candidate != null) {
-                    return@coroutineScope candidate
+                    val cachedItem = itemLookupCache[cacheKey]
+                    val resolvedImdb = candidate.imdbId.ifBlank { cachedItem?.imdbId.orEmpty() }
+                    val resolvedTmdb = candidate.tmdbId.ifBlank { cachedItem?.tmdbId.orEmpty() }
+                    val source = candidate.sourceLabel.ifBlank {
+                        cachedItem?.sourceLabel?.ifBlank { null } ?: entity.name
+                    }
+                    return@coroutineScope candidate.copy(
+                        imdbId = resolvedImdb,
+                        tmdbId = resolvedTmdb,
+                        sourceLabel = source,
+                    )
                 }
             }
             null
@@ -396,6 +566,9 @@ class VodRepository(
                 rating = cachedItem.rating,
                 description = cachedItem.description,
                 genres = cachedItem.genres,
+                imdbId = cachedItem.imdbId,
+                tmdbId = cachedItem.tmdbId,
+                sourceLabel = cachedItem.sourceLabel,
             )
         }
 
@@ -407,6 +580,11 @@ class VodRepository(
                 name = libraryEntry.name,
                 posterUrl = libraryEntry.posterUrl,
                 year = libraryEntry.year,
+                sourceLabel = if (ProviderVodIdUtils.isProviderMetaId(libraryEntry.metaId)) {
+                    PROVIDER_SOURCE_LABEL
+                } else {
+                    ""
+                },
             )
         }
 
@@ -420,8 +598,50 @@ class VodRepository(
     suspend fun loadStreamsAndSubtitles(
         type: String,
         targetId: String,
+        details: StremioMetaDetails? = null,
     ): StreamLookupResult = supervisorScope {
-        val enabled = addonRepository.getEnabledAddonEntities()
+        val isProviderTarget = ProviderVodIdUtils.isProviderMetaId(targetId)
+        val baseMetaId = if (isProviderTarget) {
+            ProviderVodIdUtils.parseAppMetaId(targetId)?.let { (pid, rid) ->
+                ProviderVodIdUtils.buildAppMetaId(pid, rid)
+            } ?: targetId
+        } else {
+            targetId.substringBefore(':')
+        }
+
+        val cacheKey = VodLibraryEntity.buildMetaKey(type, baseMetaId)
+        val effectiveDetails = details
+            ?: metaDetailsCache[cacheKey]
+            ?: itemLookupCache[cacheKey]?.let { item ->
+                StremioMetaDetails(
+                    id = item.id,
+                    type = item.type,
+                    name = item.name,
+                    posterUrl = item.posterUrl,
+                    backgroundUrl = item.backgroundUrl,
+                    year = item.year,
+                    rating = item.rating,
+                    description = item.description,
+                    genres = item.genres,
+                    imdbId = item.imdbId,
+                    tmdbId = item.tmdbId,
+                    sourceLabel = item.sourceLabel,
+                )
+            }
+
+        val providerTask: Deferred<AddonStreamsGroup?> = async {
+            providerVodRepository?.resolveMatchedProviderStream(
+                type = type,
+                targetId = targetId,
+                details = effectiveDetails,
+            )
+        }
+
+        val enabled = if (isProviderTarget) {
+            emptyList()
+        } else {
+            addonRepository.getEnabledAddonEntities()
+        }
 
         val streamAddons = enabled.filter { (_, manifest) ->
             AddonRequestRouter.supportsResource(
@@ -494,16 +714,59 @@ class VodRepository(
             }
         }
 
+        val providerGroup = providerTask.await()
         val streamResults = streamTasks.awaitAll()
         val addonSubtitles = subtitleTasks.awaitAll()
             .flatten()
             .distinctBy { it.url }
 
+        val finalGroups = buildList {
+            if (providerGroup != null) add(providerGroup)
+            addAll(streamResults.map { it.first })
+        }
+
+        val finalStatuses = buildList {
+            if (providerGroup != null) {
+                add(
+                    AddonStatusItem(
+                        addonId = PROVIDER_STREAM_ADDON_ID,
+                        addonName = PROVIDER_STREAM_GROUP_NAME,
+                        domain = "provider",
+                        success = true,
+                        resultCount = providerGroup.streams.size,
+                    ),
+                )
+            }
+            addAll(streamResults.map { it.second })
+        }
+
         StreamLookupResult(
             targetId = targetId,
-            groups = streamResults.map { it.first },
-            statuses = streamResults.map { it.second },
+            groups = finalGroups,
+            statuses = finalStatuses,
             addonSubtitles = addonSubtitles,
+        )
+    }
+
+    suspend fun createDirectProviderPlaybackSession(
+        details: StremioMetaDetails,
+        selectedVideo: StremioMetaVideo?,
+        resumePositionMs: Long,
+    ): VodPlaybackLaunchSpec? {
+        val targetId = selectedVideo?.id ?: details.id
+        val providerGroup = providerVodRepository?.resolveMatchedProviderStream(
+            type = details.type,
+            targetId = targetId,
+            details = details,
+        ) ?: return null
+
+        val directStream = providerGroup.streams.firstOrNull { it.isDirectPlayable } ?: return null
+        return createPlaybackSession(
+            details = details,
+            stream = directStream,
+            selectedVideo = selectedVideo,
+            addonSubtitles = emptyList(),
+            resumePositionMs = resumePositionMs,
         )
     }
 
@@ -552,34 +815,82 @@ class VodRepository(
         }
     }
 
-    // ---- Assistant Methods (Privacy-safe: never return URLs or addon addresses) ----
+    // ---- Assistant Methods (Privacy-safe: never return URLs or addon/provider addresses) ----
 
     suspend fun searchTitlesForAssistant(
         query: String,
         type: String? = null,
         limit: Int = 10,
-    ): List<AssistantTitleSummary> {
+    ): List<AssistantTitleSummary> = supervisorScope {
+        val cleanQuery = query.trim()
         val cleanType = type?.trim()?.lowercase()?.ifBlank { null }
-        val (remoteItems, _) = searchCatalogs(query = query, typeFilter = cleanType)
-        val combined = if (remoteItems.isNotEmpty()) {
-            remoteItems
-        } else {
-            val lower = query.trim().lowercase()
-            itemLookupCache.values.filter { item ->
-                item.name.lowercase().contains(lower) &&
-                    (cleanType == null || item.type.equals(cleanType, ignoreCase = true))
-            }
+
+        val addonTask = async {
+            searchCatalogs(
+                query = cleanQuery,
+                typeFilter = cleanType,
+                sourceFilter = VodSourceFilter.ADDONS,
+            ).first
+        }
+        val providerTask = async {
+            providerVodRepository?.searchProviderItems(
+                query = cleanQuery,
+                mediaType = cleanType,
+                limit = limit,
+            ).orEmpty()
         }
 
-        return combined.take(limit).map { item ->
+        val remoteAddonItems = addonTask.await()
+        val providerItems = providerTask.await()
+        cacheItems(providerItems)
+
+        val fallbackCachedAddons = if (remoteAddonItems.isEmpty()) {
+            val lower = cleanQuery.lowercase()
+            itemLookupCache.values.filter { item ->
+                !ProviderVodIdUtils.isProviderMetaId(item.id) &&
+                    item.name.lowercase().contains(lower) &&
+                    (cleanType == null || item.type.equals(cleanType, ignoreCase = true))
+            }
+        } else {
+            emptyList()
+        }
+
+        val effectiveAddons = (if (remoteAddonItems.isNotEmpty()) remoteAddonItems else fallbackCachedAddons)
+            .map { item ->
+                metaTypeHints[item.id] = item.type
+                AssistantTitleSummary(
+                    id = item.id,
+                    type = item.type,
+                    name = item.name,
+                    year = item.year,
+                    source = "Addon",
+                )
+            }
+
+        val effectiveProvider = providerItems.map { item ->
             metaTypeHints[item.id] = item.type
             AssistantTitleSummary(
                 id = item.id,
                 type = item.type,
                 name = item.name,
                 year = item.year,
+                source = PROVIDER_SOURCE_LABEL,
             )
         }
+
+        // Balance results from both sources cleanly when both return hits.
+        val merged = mutableListOf<AssistantTitleSummary>()
+        var pIdx = 0
+        var aIdx = 0
+        while (merged.size < limit && (pIdx < effectiveProvider.size || aIdx < effectiveAddons.size)) {
+            if (pIdx < effectiveProvider.size) {
+                merged.add(effectiveProvider[pIdx++])
+            }
+            if (merged.size < limit && aIdx < effectiveAddons.size) {
+                merged.add(effectiveAddons[aIdx++])
+            }
+        }
+        merged
     }
 
     suspend fun getTitleDetailsForAssistant(id: String): StremioMetaDetails? {
@@ -625,7 +936,11 @@ class VodRepository(
             else -> cleanId
         }
 
-        val lookup = loadStreamsAndSubtitles(type = metaType, targetId = targetId)
+        val lookup = loadStreamsAndSubtitles(
+            type = metaType,
+            targetId = targetId,
+            details = details,
+        )
         assistantIndexedStreams.clear()
 
         val indexed = mutableListOf<AssistantIndexedStream>()

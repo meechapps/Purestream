@@ -13,11 +13,18 @@ import com.example.core.database.GuideChannelEntity
 import com.example.core.database.PlaylistEntity
 import com.example.core.database.PlaylistType
 import com.example.core.database.ProgrammeEntity
+import com.example.core.database.ProviderVodItemEntity
+import com.example.core.database.ProviderVodMediaType
 import com.example.guide.data.GuideRepository
 import com.example.live.data.ChannelRepository
+import com.example.playlists.data.XtreamClient
 import com.example.settings.data.GuideSettingsRepository
+import com.example.vod.data.PROVIDER_SOURCE_LABEL
+import com.example.vod.data.PROVIDER_STREAM_GROUP_NAME
+import com.example.vod.data.ProviderVodRepository
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
+import com.example.vod.data.VodTitleNormalizer
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,6 +46,7 @@ class ToolRegistryPrivacyTest {
     private lateinit var database: AppDatabase
     private lateinit var channelRepository: ChannelRepository
     private lateinit var guideRepository: GuideRepository
+    private lateinit var providerVodRepository: ProviderVodRepository
     private lateinit var vodRepository: VodRepository
     private lateinit var commandRouter: CommandRouter
     private lateinit var toolRegistry: ToolRegistry
@@ -53,21 +61,67 @@ class ToolRegistryPrivacyTest {
         val guideSettingsRepository = GuideSettingsRepository(context)
         val mockHttpClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
-                val path = chain.request().url.encodedPath
+                val url = chain.request().url
+                val path = url.encodedPath
+                val action = url.queryParameter("action").orEmpty()
                 val bodyJson = when {
-                    path.contains("/catalog/") -> """
+                    action == "get_vod_info" -> """
                         {
-                          "metas": [
-                            {
-                              "id": "tt7654321",
-                              "type": "movie",
-                              "name": "Galaxy Quest 2099",
-                              "releaseInfo": "2024",
-                              "poster": "https://secret-poster.example.net/poster.jpg"
-                            }
-                          ]
+                          "info": {
+                            "name": "Galaxy Quest 2099",
+                            "plot": "Provider VOD description",
+                            "releasedate": "2024-01-01",
+                            "imdb_id": "tt7654321",
+                            "video": {"width": 3840, "codec_name": "hevc"}
+                          },
+                          "movie_data": {
+                            "stream_id": 9001,
+                            "container_extension": "mkv"
+                          }
                         }
                     """.trimIndent()
+                    action == "get_series_info" -> """
+                        {
+                          "info": {
+                            "name": "Solar Drift",
+                            "cover": "http://secret-xtream.example.com:8080/images/solar.jpg",
+                            "plot": "Space crew drama at http://secret-xtream.example.com:8080/promo",
+                            "cast": "Jane Doe",
+                            "genre": "Sci-Fi",
+                            "releaseDate": "2023-05-01"
+                          },
+                          "episodes": {
+                            "1": [
+                              {
+                                "id": "88001",
+                                "episode_num": 1,
+                                "season": 1,
+                                "title": "Liftoff",
+                                "container_extension": "mp4"
+                              }
+                            ]
+                          }
+                        }
+                    """.trimIndent()
+                    path.contains("/catalog/") -> {
+                        if (path.contains("Galaxy", ignoreCase = true)) {
+                            """
+                            {
+                              "metas": [
+                                {
+                                  "id": "tt7654321",
+                                  "type": "movie",
+                                  "name": "Galaxy Quest 2099",
+                                  "releaseInfo": "2024",
+                                  "poster": "https://secret-poster.example.net/poster.jpg"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        } else {
+                            """{"metas": []}"""
+                        }
+                    }
                     path.contains("/meta/") -> """
                         {
                           "meta": {
@@ -123,11 +177,16 @@ class ToolRegistryPrivacyTest {
             addonDao = database.addonDao(),
             httpClient = stremioHttpClient,
         )
+        providerVodRepository = ProviderVodRepository(
+            database = database,
+            xtreamClient = XtreamClient(mockHttpClient),
+        )
         vodRepository = VodRepository(
             addonRepository = addonRepository,
             httpClient = stremioHttpClient,
             vodLibraryDao = database.vodLibraryDao(),
             playbackSessionStore = VodPlaybackSessionStore(),
+            providerVodRepository = providerVodRepository,
         )
         commandRouter = CommandRouter(channelRepository)
         toolRegistry = ToolRegistry().apply {
@@ -190,6 +249,32 @@ class ToolRegistryPrivacyTest {
             ),
         )
 
+        // Seed provider VOD movie matching tt7654321 and provider-only series
+        database.providerVodDao().insertItems(
+            listOf(
+                ProviderVodItemEntity(
+                    playlistId = playlistId,
+                    mediaType = ProviderVodMediaType.MOVIE,
+                    remoteId = "9001",
+                    title = "Galaxy Quest 2099",
+                    normalizedTitle = VodTitleNormalizer.normalizeTitle("Galaxy Quest 2099"),
+                    year = "2024",
+                    posterUrl = "http://secret-xtream.example.com:8080/images/galaxy.jpg",
+                    containerExtension = "mkv",
+                    imdbId = "tt7654321",
+                ),
+                ProviderVodItemEntity(
+                    playlistId = playlistId,
+                    mediaType = ProviderVodMediaType.SERIES,
+                    remoteId = "777",
+                    title = "Solar Drift",
+                    normalizedTitle = VodTitleNormalizer.normalizeTitle("Solar Drift"),
+                    year = "2023",
+                    posterUrl = "http://secret-xtream.example.com:8080/images/solar.jpg",
+                ),
+            ),
+        )
+
         val channels = (1..15).map { index ->
             ChannelEntity(
                 playlistId = playlistId,
@@ -235,6 +320,7 @@ class ToolRegistryPrivacyTest {
         }
         database.guideDao().insertProgrammes(programmes)
 
+        val providerSeriesId = "xtream:$playlistId:777"
         val results = listOf(
             toolRegistry.execute(
                 LiveAssistantToolNames.SEARCH_CHANNELS,
@@ -283,6 +369,22 @@ class ToolRegistryPrivacyTest {
             toolRegistry.execute(
                 LiveAssistantToolNames.LIST_STREAMS,
                 ToolArguments(mapOf("id" to "tt7654321")),
+            ),
+            toolRegistry.execute(
+                LiveAssistantToolNames.PLAY_STREAM,
+                ToolArguments(mapOf("index" to 0L)),
+            ),
+            toolRegistry.execute(
+                LiveAssistantToolNames.SEARCH_TITLES,
+                ToolArguments(mapOf("query" to "Solar")),
+            ),
+            toolRegistry.execute(
+                LiveAssistantToolNames.GET_TITLE_DETAILS,
+                ToolArguments(mapOf("id" to providerSeriesId)),
+            ),
+            toolRegistry.execute(
+                LiveAssistantToolNames.LIST_STREAMS,
+                ToolArguments(mapOf("id" to providerSeriesId, "season" to 1L, "episode" to 1L)),
             ),
             toolRegistry.execute(
                 LiveAssistantToolNames.PLAY_STREAM,
@@ -352,19 +454,40 @@ class ToolRegistryPrivacyTest {
             )
         }
 
-        // Verify search_titles returns only id, type, name, year
+        // Verify search_titles returns both provider and addon matches with source labels
         val searchTitlesResult = results[9] as ToolResult.Success
         @Suppress("UNCHECKED_CAST")
         val returnedTitles = searchTitlesResult.data["titles"] as List<Map<String, Any?>>
-        assertEquals(1, returnedTitles.size)
-        assertEquals(setOf("id", "type", "name", "year"), returnedTitles.first().keys)
+        assertEquals(2, returnedTitles.size)
+        for (item in returnedTitles) {
+            assertEquals(setOf("id", "type", "name", "year", "source"), item.keys)
+        }
+        assertEquals(
+            setOf(PROVIDER_SOURCE_LABEL, "Addon"),
+            returnedTitles.map { it["source"] }.toSet(),
+        )
 
-        // Verify list_streams returns only index, addon_name, quality_text
+        // Verify list_streams for addon movie prepends "From your provider" at index 0
         val listStreamsResult = results[11] as ToolResult.Success
         @Suppress("UNCHECKED_CAST")
         val returnedStreams = listStreamsResult.data["streams"] as List<Map<String, Any?>>
-        assertEquals(1, returnedStreams.size)
+        assertEquals(2, returnedStreams.size)
         assertEquals(setOf("index", "addon_name", "quality_text"), returnedStreams.first().keys)
+        assertEquals(PROVIDER_STREAM_GROUP_NAME, returnedStreams.first()["addon_name"])
+        assertEquals("Friendly Media Addon", returnedStreams[1]["addon_name"])
+
+        // Verify provider-only series search & streams
+        val solarSearch = results[13] as ToolResult.Success
+        @Suppress("UNCHECKED_CAST")
+        val solarTitles = solarSearch.data["titles"] as List<Map<String, Any?>>
+        assertEquals(1, solarTitles.size)
+        assertEquals(PROVIDER_SOURCE_LABEL, solarTitles.first()["source"])
+
+        val solarStreamsResult = results[15] as ToolResult.Success
+        @Suppress("UNCHECKED_CAST")
+        val solarStreams = solarStreamsResult.data["streams"] as List<Map<String, Any?>>
+        assertEquals(1, solarStreams.size)
+        assertEquals(PROVIDER_STREAM_GROUP_NAME, solarStreams.first()["addon_name"])
     }
 
     private fun serializeForInspection(value: Any?): String {

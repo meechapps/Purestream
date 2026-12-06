@@ -54,15 +54,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.addons.data.RegisteredAddon
+import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,7 +80,16 @@ fun AddonsSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tvModeState = LocalTvModeState.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val addFabFocusRequester = remember { FocusRequester() }
+    val urlInputFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(tvModeState.isTvMode, uiState.isAddDialogOpen) {
+        if (tvModeState.isTvMode && !uiState.isAddDialogOpen) {
+            runCatching { addFabFocusRequester.requestFocus() }
+        }
+    }
 
     LaunchedEffect(uiState.statusNotice) {
         val notice = uiState.statusNotice ?: return@LaunchedEffect
@@ -134,6 +150,7 @@ fun AddonsSettingsScreen(
                 },
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .focusRequester(addFabFocusRequester)
                     .tvFocusStyle(RoundedCornerShape(18.dp))
                     .testTag("addons_add_fab"),
             )
@@ -211,6 +228,12 @@ fun AddonsSettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    LaunchedEffect(tvModeState.isTvMode) {
+                        if (tvModeState.isTvMode) {
+                            runCatching { urlInputFocusRequester.requestFocus() }
+                        }
+                    }
+                    val fieldShape = RoundedCornerShape(14.dp)
                     OutlinedTextField(
                         value = uiState.urlInput,
                         onValueChange = viewModel::onUrlInputChanged,
@@ -218,8 +241,16 @@ fun AddonsSettingsScreen(
                         enabled = !uiState.isAdding,
                         label = { Text(stringResource(R.string.addons_url_label)) },
                         placeholder = { Text(stringResource(R.string.addons_url_placeholder)) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        shape = fieldShape,
+                        colors = pureStreamTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(urlInputFocusRequester)
+                            .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
                             .testTag("addons_url_input"),
                     )
                     if (uiState.isAdding) {

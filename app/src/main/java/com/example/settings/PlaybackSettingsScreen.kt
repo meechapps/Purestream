@@ -36,21 +36,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
@@ -63,9 +69,17 @@ fun PlaybackSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val tvModeState = LocalTvModeState.current
+    val initialFocusRequester = remember { FocusRequester() }
     var userAgentInput by rememberSaveable { mutableStateOf(settings.customUserAgent) }
     var hasEditedUserAgent by rememberSaveable { mutableStateOf(false) }
     var savedBannerVisible by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(tvModeState.isTvMode) {
+        if (tvModeState.isTvMode) {
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
 
     LaunchedEffect(settings.customUserAgent) {
         if (!hasEditedUserAgent) {
@@ -179,6 +193,13 @@ fun PlaybackSettingsScreen(
                                     shape = itemShape,
                                     colors = segmentColors,
                                     modifier = Modifier
+                                        .then(
+                                            if (index == 0) {
+                                                Modifier.focusRequester(initialFocusRequester)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .tvFocusStyle(shape = itemShape)
                                         .testTag("buffer_preset_${preset.name.lowercase()}"),
                                 ) {
@@ -220,6 +241,7 @@ fun PlaybackSettingsScreen(
                             label = { Text(stringResource(R.string.playback_user_agent_label)) },
                             placeholder = { Text(stringResource(R.string.playback_user_agent_placeholder)) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             shape = fieldShape,
                             colors = pureStreamTextFieldColors(),
                             modifier = Modifier

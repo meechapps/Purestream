@@ -24,6 +24,7 @@ import androidx.room.PrimaryKey
         Index(value = ["lastWatchedAt"]),
         Index(value = ["tvgId"]),
         Index(value = ["matchedGuideChannelId"]),
+        Index(value = ["isHidden"]),
     ],
 )
 data class ChannelEntity(
@@ -41,6 +42,7 @@ data class ChannelEntity(
     val manualGuideChannelId: String = "",
     val matchedGuidePlaylistId: Long = 0L,
     val matchedGuideChannelId: String = "",
+    val isHidden: Boolean = false,
 )
 
 data class ChannelGroupSummary(
@@ -58,6 +60,7 @@ data class ChannelUserStateSnapshot(
     val isFavorite: Boolean,
     val lastWatchedAt: Long,
     val manualGuideChannelId: String = "",
+    val isHidden: Boolean = false,
 )
 
 data class ChannelMatchCandidate(

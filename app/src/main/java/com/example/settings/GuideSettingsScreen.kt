@@ -44,10 +44,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.MAX_GUIDE_TIME_SHIFT_HOURS
 import com.example.settings.data.MIN_GUIDE_TIME_SHIFT_HOURS
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.tvFocusStyle
 import java.text.DateFormat
@@ -70,8 +74,16 @@ fun GuideSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tvModeState = LocalTvModeState.current
+    val initialFocusRequester = remember { FocusRequester() }
     val shiftHours = uiState.settings.timeShiftHours
     val syncStatus = uiState.syncStatus
+
+    LaunchedEffect(tvModeState.isTvMode) {
+        if (tvModeState.isTvMode) {
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
 
     val cardShape = RoundedCornerShape(18.dp)
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
@@ -179,6 +191,7 @@ fun GuideSettingsScreen(
                                     enabled = shiftHours > MIN_GUIDE_TIME_SHIFT_HOURS,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .focusRequester(initialFocusRequester)
                                         .tvFocusStyle(CircleShape)
                                         .testTag("guide_shift_minus_button"),
                                 ) {

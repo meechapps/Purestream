@@ -64,8 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.ChannelEntity
+import com.example.guide.data.ChannelNowNext
 import com.example.live.ChannelLogo
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.tvFocusStyle
 
@@ -220,8 +222,11 @@ fun PlayerChannelListOverlay(
     onLoadMore: () -> Unit,
     onSelectChannel: (Long) -> Unit,
     onDismiss: () -> Unit,
+    nowNextByChannelId: Map<Long, ChannelNowNext> = emptyMap(),
 ) {
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
+    val tvModeState = LocalTvModeState.current
+    val isSidePanel = adaptiveInfo.isWideScreen || tvModeState.isTvMode
     val listState = rememberLazyListState()
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -236,13 +241,31 @@ fun PlayerChannelListOverlay(
         }
     }
 
-    if (adaptiveInfo.isWideScreen) {
-        val sidePanelWidth = (adaptiveInfo.availableWidth * 0.38f).coerceIn(280.dp, 400.dp)
-        val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+    if (isSidePanel) {
+        val sidePanelWidth = if (tvModeState.isTvMode) {
+            (adaptiveInfo.availableWidth * 0.36f).coerceIn(320.dp, 460.dp)
+        } else {
+            (adaptiveInfo.availableWidth * 0.38f).coerceIn(280.dp, 400.dp)
+        }
+        val panelShape = RoundedCornerShape(
+            topStart = 24.dp,
+            bottomStart = 24.dp,
+            topEnd = if (tvModeState.isTvMode) 24.dp else 0.dp,
+            bottomEnd = if (tvModeState.isTvMode) 24.dp else 0.dp,
+        )
         val closeFocusRequester = remember { FocusRequester() }
+        val currentChannelFocusRequester = remember { FocusRequester() }
+        val currentIndex = remember(channels, currentChannelId) {
+            channels.indexOfFirst { it.id == currentChannelId }
+        }
 
-        LaunchedEffect(Unit) {
-            runCatching { closeFocusRequester.requestFocus() }
+        LaunchedEffect(channels.isNotEmpty(), currentIndex) {
+            if (currentIndex >= 0) {
+                runCatching { listState.scrollToItem(currentIndex) }
+                runCatching { currentChannelFocusRequester.requestFocus() }
+            } else {
+                runCatching { closeFocusRequester.requestFocus() }
+            }
         }
 
         Box(
@@ -268,6 +291,11 @@ fun PlayerChannelListOverlay(
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .padding(
+                        end = if (tvModeState.isTvMode) tvModeState.safeHorizontalMargin else 0.dp,
+                        top = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp,
+                        bottom = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp,
+                    )
                     .width(sidePanelWidth)
                     .fillMaxHeight()
                     .windowInsetsPadding(
@@ -318,6 +346,8 @@ fun PlayerChannelListOverlay(
                         listState = listState,
                         channels = channels,
                         currentChannelId = currentChannelId,
+                        nowNextByChannelId = nowNextByChannelId,
+                        currentChannelFocusRequester = currentChannelFocusRequester,
                         isLoading = isLoading,
                         onSelectChannel = onSelectChannel,
                         modifier = Modifier
@@ -368,6 +398,8 @@ fun PlayerChannelListOverlay(
                     listState = listState,
                     channels = channels,
                     currentChannelId = currentChannelId,
+                    nowNextByChannelId = nowNextByChannelId,
+                    currentChannelFocusRequester = null,
                     isLoading = isLoading,
                     onSelectChannel = onSelectChannel,
                     modifier = Modifier
@@ -384,6 +416,8 @@ private fun PlayerChannelListItems(
     listState: LazyListState,
     channels: List<ChannelEntity>,
     currentChannelId: Long,
+    nowNextByChannelId: Map<Long, ChannelNowNext>,
+    currentChannelFocusRequester: FocusRequester?,
     isLoading: Boolean,
     onSelectChannel: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -399,6 +433,7 @@ private fun PlayerChannelListItems(
             key = { it.id },
         ) { channel ->
             val isCurrent = channel.id == currentChannelId
+            val nowProgramme = nowNextByChannelId[channel.id]?.now
             val rowShape = RoundedCornerShape(14.dp)
             Surface(
                 onClick = { onSelectChannel(channel.id) },
@@ -416,6 +451,13 @@ private fun PlayerChannelListItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
+                    .then(
+                        if (isCurrent && currentChannelFocusRequester != null) {
+                            Modifier.focusRequester(currentChannelFocusRequester)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .tvFocusStyle(shape = rowShape)
                     .testTag("player_channel_item_${channel.id}"),
             ) {
@@ -428,20 +470,35 @@ private fun PlayerChannelListItems(
                     ChannelLogo(
                         logoUrl = channel.logoUrl,
                         channelName = channel.name,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(38.dp),
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = channel.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (nowProgramme != null) {
+                            Text(
+                                text = nowProgramme.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

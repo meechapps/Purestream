@@ -63,11 +63,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -78,6 +82,8 @@ import com.example.core.database.ChannelEntity
 import com.example.guide.data.DisplayProgramme
 import com.example.live.ChannelLogo
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
@@ -101,16 +107,38 @@ fun GuideScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
-    val isWideScreen = adaptiveInfo.isWideScreen
+    val tvModeState = LocalTvModeState.current
+    val focusMemory = LocalTvFocusMemory.current
+    val isWideScreen = adaptiveInfo.isWideScreen || tvModeState.isTvMode
 
     val sharedHorizontalScrollState = rememberScrollState()
     val verticalListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val emptyPlaylistsFocusRequester = remember { FocusRequester() }
+    val toolbarFocusRequester = remember { FocusRequester() }
+    val restoredItemFocusRequester = remember { FocusRequester() }
+    val restoredFocusKey = focusMemory.getLastFocused("guide_item")
 
-    val channelColumnWidth = if (isWideScreen) 210.dp else 136.dp
+    val channelColumnWidth = when {
+        tvModeState.isTvMode -> 256.dp
+        isWideScreen -> 210.dp
+        else -> 136.dp
+    }
     val totalTimelineMinutes = uiState.timelineDurationHours * 60
     val totalTimelineWidthDp = (totalTimelineMinutes * DP_PER_MINUTE).dp
+
+    LaunchedEffect(tvModeState.isTvMode, uiState.channels.isEmpty(), uiState.isLoadingChannels) {
+        if (!tvModeState.isTvMode || uiState.isLoadingChannels) return@LaunchedEffect
+        if (uiState.channels.isEmpty()) {
+            runCatching { emptyPlaylistsFocusRequester.requestFocus() }
+        } else if (restoredFocusKey != null) {
+            runCatching { restoredItemFocusRequester.requestFocus() }
+                .onFailure { runCatching { toolbarFocusRequester.requestFocus() } }
+        } else {
+            runCatching { toolbarFocusRequester.requestFocus() }
+        }
+    }
 
     // Auto-scroll horizontally when "Jump to now" or initial load happens
     LaunchedEffect(uiState.jumpToNowTrigger, uiState.timelineStartMs) {
@@ -207,6 +235,7 @@ fun GuideScreen(
                     matchedOnly = uiState.matchedOnly,
                     timeShiftHours = uiState.timeShiftHours,
                     isSyncing = uiState.syncStatus.isSyncing,
+                    jumpToNowFocusRequester = toolbarFocusRequester,
                     onSearchQueryChange = viewModel::onSearchQueryChange,
                     onToggleMatchedOnly = viewModel::onToggleMatchedOnly,
                     onJumpToNow = viewModel::jumpToNow,
@@ -252,6 +281,7 @@ fun GuideScreen(
                             Button(
                                 onClick = onNavigateToPlaylists,
                                 modifier = Modifier
+                                    .focusRequester(emptyPlaylistsFocusRequester)
                                     .tvFocusStyle(RoundedCornerShape(50))
                                     .testTag("guide_open_playlists_button"),
                             ) {
@@ -325,7 +355,13 @@ fun GuideScreen(
                                 totalWidthDp = totalTimelineWidthDp,
                                 currentTimeMs = uiState.currentTimeMs,
                                 channelColumnWidth = channelColumnWidth,
+                                isTvMode = tvModeState.isTvMode,
                                 sharedHorizontalScrollState = sharedHorizontalScrollState,
+                                restoredFocusKey = restoredFocusKey,
+                                restoredFocusRequester = restoredItemFocusRequester,
+                                onFocusRecorded = { itemKey ->
+                                    focusMemory.recordFocus("guide_item", itemKey)
+                                },
                                 onChannelClick = { onChannelClick(channel.id) },
                                 onFixMatchClick = { viewModel.openMatchPicker(channel) },
                                 onProgrammeClick = { programme ->
@@ -429,6 +465,7 @@ private fun GuideControlToolbar(
     matchedOnly: Boolean,
     timeShiftHours: Int,
     isSyncing: Boolean,
+    jumpToNowFocusRequester: FocusRequester,
     onSearchQueryChange: (String) -> Unit,
     onToggleMatchedOnly: () -> Unit,
     onJumpToNow: () -> Unit,
@@ -479,6 +516,7 @@ private fun GuideControlToolbar(
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     shape = RoundedCornerShape(14.dp),
                     colors = pureStreamTextFieldColors(),
                     modifier = Modifier
@@ -535,6 +573,7 @@ private fun GuideControlToolbar(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .focusRequester(jumpToNowFocusRequester)
                             .tvFocusStyle(RoundedCornerShape(12.dp))
                             .testTag("guide_jump_to_now_button"),
                     ) {
@@ -658,18 +697,24 @@ private fun GuideChannelRow(
     totalWidthDp: Dp,
     currentTimeMs: Long,
     channelColumnWidth: Dp,
+    isTvMode: Boolean,
     sharedHorizontalScrollState: ScrollState,
+    restoredFocusKey: String?,
+    restoredFocusRequester: FocusRequester,
+    onFocusRecorded: (String) -> Unit,
     onChannelClick: () -> Unit,
     onFixMatchClick: () -> Unit,
     onProgrammeClick: (DisplayProgramme) -> Unit,
 ) {
     val timelineEndMs = timelineStartMs + timelineDurationHours * 3_600_000L
     val rowShape = RoundedCornerShape(12.dp)
+    val channelFocusKey = "ch_${channel.id}"
+    val rowHeight = if (isTvMode) 80.dp else 68.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .height(rowHeight)
             .testTag("guide_channel_row_${channel.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -683,7 +728,17 @@ private fun GuideChannelRow(
                 .width(channelColumnWidth)
                 .fillMaxHeight()
                 .padding(start = 12.dp, end = 6.dp)
-                .tvFocusStyle(shape = rowShape),
+                .then(
+                    if (restoredFocusKey == channelFocusKey) {
+                        Modifier.focusRequester(restoredFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                )
+                .tvFocusStyle(
+                    shape = rowShape,
+                    onFocused = { onFocusRecorded(channelFocusKey) },
+                ),
         ) {
             Row(
                 modifier = Modifier
@@ -751,6 +806,9 @@ private fun GuideChannelRow(
                     timelineStartMs = timelineStartMs,
                     timelineEndMs = timelineEndMs,
                     currentTimeMs = currentTimeMs,
+                    restoredFocusKey = restoredFocusKey,
+                    restoredFocusRequester = restoredFocusRequester,
+                    onFocusRecorded = onFocusRecorded,
                     onProgrammeClick = onProgrammeClick,
                 )
 
@@ -778,6 +836,9 @@ private fun ProgrammesTimelineTrack(
     timelineStartMs: Long,
     timelineEndMs: Long,
     currentTimeMs: Long,
+    restoredFocusKey: String?,
+    restoredFocusRequester: FocusRequester,
+    onFocusRecorded: (String) -> Unit,
     onProgrammeClick: (DisplayProgramme) -> Unit,
 ) {
     if (programmes.isEmpty()) {
@@ -829,10 +890,17 @@ private fun ProgrammesTimelineTrack(
             if (durationMinutes > 0.5f) {
                 val cellWidthDp = (durationMinutes * DP_PER_MINUTE).dp
                 val isAiringNow = currentTimeMs in prog.startTimeMs..prog.endTimeMs
+                val progKey = "prog_${prog.id}"
                 ProgrammeCell(
                     programme = prog,
                     widthDp = cellWidthDp,
                     isAiringNow = isAiringNow,
+                    modifier = if (restoredFocusKey == progKey) {
+                        Modifier.focusRequester(restoredFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                    onFocused = { onFocusRecorded(progKey) },
                     onClick = { onProgrammeClick(prog) },
                 )
             }
@@ -858,6 +926,8 @@ private fun ProgrammeCell(
     programme: DisplayProgramme,
     widthDp: Dp,
     isAiringNow: Boolean,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
     val cellShape = RoundedCornerShape(10.dp)
@@ -879,11 +949,11 @@ private fun ProgrammeCell(
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
         },
-        modifier = Modifier
+        modifier = modifier
             .width(widthDp)
             .fillMaxHeight()
             .padding(end = 4.dp)
-            .tvFocusStyle(shape = cellShape)
+            .tvFocusStyle(shape = cellShape, onFocused = onFocused)
             .testTag("guide_program_cell_${programme.id}"),
     ) {
         Column(
@@ -951,8 +1021,7 @@ private fun EmptyProgramCell(
         modifier = Modifier
             .width(widthDp)
             .fillMaxHeight()
-            .padding(end = 4.dp)
-            .tvFocusStyle(shape = cellShape),
+            .padding(end = 4.dp),
     ) {
         Box(
             modifier = Modifier
@@ -1008,11 +1077,19 @@ private fun ProgrammeDetailsContent(
     onFixMatchClick: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val tvModeState = LocalTvModeState.current
+    val watchFocusRequester = remember { FocusRequester() }
     val isAiringNow = currentTimeMs in programme.startTimeMs..programme.endTimeMs
     val formattedTime = remember(programme.startTimeMs, programme.endTimeMs) {
         val df = DateFormat.getTimeInstance(DateFormat.SHORT)
         val dateDf = DateFormat.getDateInstance(DateFormat.SHORT)
         "${dateDf.format(Date(programme.startTimeMs))} • ${df.format(Date(programme.startTimeMs))} - ${df.format(Date(programme.endTimeMs))}"
+    }
+
+    LaunchedEffect(programme.id, tvModeState.isTvMode) {
+        if (tvModeState.isTvMode) {
+            runCatching { watchFocusRequester.requestFocus() }
+        }
     }
 
     Column(
@@ -1118,6 +1195,7 @@ private fun ProgrammeDetailsContent(
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
+                    .focusRequester(watchFocusRequester)
                     .tvFocusStyle(RoundedCornerShape(50))
                     .testTag("guide_detail_watch_button"),
             ) {

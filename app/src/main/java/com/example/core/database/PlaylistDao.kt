@@ -64,6 +64,30 @@ interface PlaylistDao {
         epgLastError: String?,
     )
 
+    @Query("SELECT COUNT(*) FROM playlists WHERE type = 'XTREAM'")
+    fun observeXtreamPlaylistCount(): Flow<Int>
+
+    @Query("SELECT * FROM playlists WHERE type = 'XTREAM' ORDER BY id DESC")
+    suspend fun getXtreamPlaylists(): List<PlaylistEntity>
+
+    @Query(
+        """
+        UPDATE playlists
+        SET vodLastUpdatedAt = :vodLastUpdatedAt,
+            vodMovieCount = :vodMovieCount,
+            vodSeriesCount = :vodSeriesCount,
+            vodLastError = :vodLastError
+        WHERE id = :id
+        """,
+    )
+    suspend fun updatePlaylistVodStatus(
+        id: Long,
+        vodLastUpdatedAt: Long,
+        vodMovieCount: Int,
+        vodSeriesCount: Int,
+        vodLastError: String?,
+    )
+
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylistById(id: Long)
 }

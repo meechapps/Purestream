@@ -44,6 +44,15 @@
     <string name="vod_torrent_unsupported">Torrent streams are not supported</string>
     <string name="vod_external_stream_label">External link</string>
 
+    <!-- Provider VOD & Series (Stage 6) -->
+    <string name="vod_source_all">All</string>
+    <string name="vod_source_addons">Addons</string>
+    <string name="vod_source_provider">My Provider</string>
+    <string name="vod_filter_all_categories">All categories</string>
+    <string name="vod_provider_sync_progress">Importing provider library: %1$d movies, %2$d series…</string>
+    <string name="vod_provider_empty_message">No movies or series were found in your Xtream playlist.</string>
+    <string name="vod_provider_no_xtream">Add an Xtream Codes playlist in Settings &gt; Playlists to browse your provider\'s movies and series.</string>
+
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_playlists_title">Playlists</string>
@@ -132,6 +141,7 @@
     <string name="playlists_epg_auto_badge">Auto Guide</string>
     <string name="playlists_epg_none_badge">No Guide URL</string>
     <string name="playlists_epg_programs_meta">Guide: %1$d programmes</string>
+    <string name="playlists_vod_counts_meta">VOD: %1$d movies • %2$d series</string>
     <string name="playlists_tap_to_refresh">Tap card to refresh</string>
     <string name="playlists_importing">Importing playlist…</string>
     <string name="playlists_rename_title">Rename Playlist</string>
@@ -253,4 +263,24 @@
     <string name="assistant_error_generic">Something went wrong with the assistant. Tap Show details for more information.</string>
     <string name="assistant_error_show_details">Show details</string>
     <string name="assistant_error_hide_details">Hide details</string>
+
+    <!-- TV Experience & Developer Settings (Stage 7) -->
+    <string name="settings_developer_title">Developer</string>
+    <string name="settings_force_tv_mode_title">Force TV mode</string>
+    <string name="settings_force_tv_mode_summary">Enable Android TV layout and on-screen D-pad controls for testing</string>
+    <string name="settings_restore_hidden_channels">Restore hidden channels (%1$d)</string>
+    <string name="live_hide_channel">Hide channel</string>
+    <string name="live_channel_actions_title">Channel actions</string>
+    <string name="live_play_channel">Play channel</string>
+    <string name="tv_dpad_up">Up</string>
+    <string name="tv_dpad_down">Down</string>
+    <string name="tv_dpad_left">Left</string>
+    <string name="tv_dpad_right">Right</string>
+    <string name="tv_dpad_ok">OK</string>
+    <string name="tv_dpad_back">Back</string>
+    <string name="tv_dpad_label">TV Remote</string>
+    <string name="tv_nav_assistant">Assistant</string>
+    <string name="player_channel_number_badge">Ch %1$s</string>
+    <string name="player_tv_live_hint">Up/Down: channel • Left/Right: channels • 0–9: jump • OK/Menu: controls</string>
+    <string name="player_tv_vod_hint">Left/Right: seek 10s • OK/Menu: controls • Play/Pause: toggle</string>
 </resources>

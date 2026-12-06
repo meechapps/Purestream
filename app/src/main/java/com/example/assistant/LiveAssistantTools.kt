@@ -39,11 +39,11 @@ private fun ChannelMetadata.toPrivacySafeMap(): Map<String, Any?> = mapOf(
 )
 
 /**
- * Registers Stage 3, 4 & 5 (Live TV, TV Guide, Movies & Series) tools in [ToolRegistry].
+ * Registers Stage 3, 4, 5 & 6 (Live TV, TV Guide, Movies & Series, Provider VOD) tools in [ToolRegistry].
  *
  * Strictly enforces the privacy boundary: outputs contain only ids, names, titles, ratings, cast,
- * stream index, addon name, and quality text. Never includes stream URLs, playlist URLs, XMLTV URLs,
- * addon URLs, addon domains, usernames, or passwords.
+ * stream index, addon/source name, and quality text. Never includes stream URLs, playlist URLs,
+ * XMLTV URLs, addon URLs, addon domains, usernames, or passwords.
  */
 fun registerLiveTvTools(
     toolRegistry: ToolRegistry,
@@ -382,7 +382,7 @@ fun registerLiveTvTools(
         toolRegistry.register(
             ToolDefinition(
                 name = LiveAssistantToolNames.SEARCH_TITLES,
-                description = "Search movies and series across enabled Stremio addon catalogs. Returns up to 10 results with id, type, name, and year.",
+                description = "Search movies and series across enabled Stremio addon catalogs and your IPTV provider on-demand library. Returns up to 10 results with id, type, name, year, and source.",
                 parameters = listOf(
                     ToolParameter(
                         name = "query",
@@ -418,6 +418,7 @@ fun registerLiveTvTools(
                                     "type" to sanitizeMetadataText(item.type),
                                     "name" to sanitizeMetadataText(item.name),
                                     "year" to sanitizeMetadataText(item.year),
+                                    "source" to sanitizeMetadataText(item.source),
                                 )
                             },
                         ),
@@ -480,7 +481,7 @@ fun registerLiveTvTools(
         toolRegistry.register(
             ToolDefinition(
                 name = LiveAssistantToolNames.LIST_STREAMS,
-                description = "List available playable streams for a movie or series episode. Returns only stream index, addon_name, and quality_text.",
+                description = "List available playable streams for a movie or series episode from your provider and enabled addons. Returns only stream index, addon_name, and quality_text.",
                 parameters = listOf(
                     ToolParameter(
                         name = "id",

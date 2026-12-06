@@ -47,12 +47,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -65,9 +70,15 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.addons.data.AddonStatusItem
 import com.example.addons.data.StremioMetaItem
+import com.example.core.database.ProviderVodIdUtils
 import com.example.core.database.VodLibraryEntity
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
+import com.example.vod.data.PROVIDER_SOURCE_LABEL
+import com.example.vod.data.VodSourceFilter
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,16 +90,44 @@ fun VodScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
+    val tvModeState = LocalTvModeState.current
+    val focusMemory = LocalTvFocusMemory.current
+    val isWide = adaptiveInfo.isWideScreen || tvModeState.isTvMode
+    val emptyFocusRequester = remember { FocusRequester() }
+    val modeHomeFocusRequester = remember { FocusRequester() }
+    val restoredPosterFocusRequester = remember { FocusRequester() }
+    val restoredPosterKey = focusMemory.getLastFocused("vod_poster")
+
+    val isEmptyRoot = !uiState.hasEnabledAddons &&
+        !uiState.hasXtreamPlaylists &&
+        uiState.totalProviderVodCount == 0 &&
+        uiState.continueWatching.isEmpty() &&
+        uiState.myList.isEmpty()
+
+    LaunchedEffect(tvModeState.isTvMode, isEmptyRoot, uiState.isSettingUpBuiltInAddon, uiState.isLoadingHome) {
+        if (!tvModeState.isTvMode) return@LaunchedEffect
+        if (isEmptyRoot && !uiState.isSettingUpBuiltInAddon) {
+            runCatching { emptyFocusRequester.requestFocus() }
+        } else if (!isEmptyRoot && !uiState.isLoadingHome) {
+            if (restoredPosterKey != null) {
+                runCatching { restoredPosterFocusRequester.requestFocus() }
+                    .onFailure { runCatching { modeHomeFocusRequester.requestFocus() } }
+            } else {
+                runCatching { modeHomeFocusRequester.requestFocus() }
+            }
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .testTag("vod_screen"),
     ) {
-        if (!uiState.hasEnabledAddons && uiState.continueWatching.isEmpty() && uiState.myList.isEmpty()) {
+        if (isEmptyRoot) {
             VodEmptyNoAddons(
                 isSettingUpBuiltIn = uiState.isSettingUpBuiltInAddon,
                 builtInError = uiState.builtInSetupError,
+                addonsButtonFocusRequester = emptyFocusRequester,
                 onRetryBuiltInSetup = viewModel::retryBuiltInAddonSetup,
                 onNavigateToAddons = onNavigateToAddons,
                 modifier = Modifier.fillMaxSize(),
@@ -96,12 +135,12 @@ fun VodScreen(
             return@Column
         }
 
-        // Top search bar + mode pills
+        // Top search bar + mode & source filters
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -138,8 +177,10 @@ fun VodScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
                     shape = RoundedCornerShape(16.dp),
+                    colors = pureStreamTextFieldColors(),
                     modifier = Modifier
                         .weight(1f)
+                        .tvFocusStyle(RoundedCornerShape(16.dp), focusedScale = 1.01f)
                         .testTag("vod_search_input"),
                 )
                 Button(
@@ -163,6 +204,7 @@ fun VodScreen(
                     label = stringResource(R.string.vod_tab_home),
                     selected = uiState.mode == VodBrowseMode.HOME,
                     onClick = { viewModel.selectMode(VodBrowseMode.HOME) },
+                    modifier = Modifier.focusRequester(modeHomeFocusRequester),
                     testTag = "vod_mode_home",
                 )
                 VodModeChip(
@@ -193,19 +235,92 @@ fun VodScreen(
                     )
                 }
             }
+
+            // Source filter row (All, Addons, My Provider)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "src_all") {
+                    VodModeChip(
+                        label = stringResource(R.string.vod_source_all),
+                        selected = uiState.sourceFilter == VodSourceFilter.ALL,
+                        onClick = { viewModel.selectSourceFilter(VodSourceFilter.ALL) },
+                        testTag = "vod_source_all",
+                    )
+                }
+                item(key = "src_addons") {
+                    VodModeChip(
+                        label = stringResource(R.string.vod_source_addons),
+                        selected = uiState.sourceFilter == VodSourceFilter.ADDONS,
+                        onClick = { viewModel.selectSourceFilter(VodSourceFilter.ADDONS) },
+                        testTag = "vod_source_addons",
+                    )
+                }
+                item(key = "src_provider") {
+                    VodModeChip(
+                        label = stringResource(R.string.vod_source_provider),
+                        selected = uiState.sourceFilter == VodSourceFilter.PROVIDER,
+                        onClick = { viewModel.selectSourceFilter(VodSourceFilter.PROVIDER) },
+                        testTag = "vod_source_provider",
+                    )
+                }
+            }
+        }
+
+        if (uiState.providerSyncStatus.isSyncing) {
+            ProviderSyncProgressBanner(
+                moviesCount = uiState.providerSyncStatus.moviesImported,
+                seriesCount = uiState.providerSyncStatus.seriesImported,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else if (uiState.providerSyncStatus.lastErrorMessage != null &&
+            uiState.sourceFilter == VodSourceFilter.PROVIDER
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("vod_provider_error_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = uiState.providerSyncStatus.lastErrorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::dismissProviderSyncError) {
+                        Text(stringResource(R.string.action_dismiss))
+                    }
+                }
+            }
         }
 
         when (uiState.mode) {
             VodBrowseMode.HOME -> VodHomeContent(
                 uiState = uiState,
-                isWide = adaptiveInfo.isWideScreen,
+                isWide = isWide,
+                isTvMode = tvModeState.isTvMode,
+                restoredPosterKey = restoredPosterKey,
+                restoredPosterFocusRequester = restoredPosterFocusRequester,
+                onPosterFocused = { key -> focusMemory.recordFocus("vod_poster", key) },
                 onOpenDetails = onOpenDetails,
                 onRemoveContinueWatching = viewModel::removeFromContinueWatching,
                 onNavigateToAddons = onNavigateToAddons,
+                onRefresh = viewModel::refreshHome,
             )
             VodBrowseMode.DISCOVER -> VodDiscoverContent(
                 uiState = uiState,
-                isWide = adaptiveInfo.isWideScreen,
+                isWide = isWide,
+                isTvMode = tvModeState.isTvMode,
+                restoredPosterKey = restoredPosterKey,
+                restoredPosterFocusRequester = restoredPosterFocusRequester,
+                onPosterFocused = { key -> focusMemory.recordFocus("vod_poster", key) },
                 onSelectType = viewModel::selectDiscoverType,
                 onSelectCatalog = viewModel::selectDiscoverCatalog,
                 onSelectGenre = viewModel::selectDiscoverGenre,
@@ -214,8 +329,48 @@ fun VodScreen(
             )
             VodBrowseMode.SEARCH -> VodSearchContent(
                 uiState = uiState,
-                isWide = adaptiveInfo.isWideScreen,
+                isWide = isWide,
+                isTvMode = tvModeState.isTvMode,
+                restoredPosterKey = restoredPosterKey,
+                restoredPosterFocusRequester = restoredPosterFocusRequester,
+                onPosterFocused = { key -> focusMemory.recordFocus("vod_poster", key) },
                 onOpenDetails = onOpenDetails,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderSyncProgressBanner(
+    moviesCount: Int,
+    seriesCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("vod_provider_sync_banner"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.vod_provider_sync_progress,
+                    moviesCount,
+                    seriesCount,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            LinearProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -225,6 +380,7 @@ fun VodScreen(
 private fun VodEmptyNoAddons(
     isSettingUpBuiltIn: Boolean,
     builtInError: String?,
+    addonsButtonFocusRequester: FocusRequester,
     onRetryBuiltInSetup: () -> Unit,
     onNavigateToAddons: () -> Unit,
     modifier: Modifier = Modifier,
@@ -286,6 +442,7 @@ private fun VodEmptyNoAddons(
                 onClick = onNavigateToAddons,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .focusRequester(addonsButtonFocusRequester)
                     .tvFocusStyle(RoundedCornerShape(50))
                     .testTag("vod_open_addons_button"),
             ) {
@@ -305,11 +462,20 @@ private fun VodEmptyNoAddons(
 private fun VodHomeContent(
     uiState: VodUiState,
     isWide: Boolean,
+    isTvMode: Boolean,
+    restoredPosterKey: String?,
+    restoredPosterFocusRequester: FocusRequester,
+    onPosterFocused: (String) -> Unit,
     onOpenDetails: (String, String) -> Unit,
     onRemoveContinueWatching: (String, String) -> Unit,
     onNavigateToAddons: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
-    val cardWidth = if (isWide) 156.dp else 128.dp
+    val cardWidth = when {
+        isTvMode -> 184.dp
+        isWide -> 156.dp
+        else -> 128.dp
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -342,9 +508,17 @@ private fun VodHomeContent(
                             items = uiState.continueWatching,
                             key = { it.metaKey },
                         ) { entry ->
+                            val focusKey = "cw_${entry.metaKey}"
                             ContinueWatchingCard(
                                 entry = entry,
                                 width = cardWidth,
+                                isTvMode = isTvMode,
+                                modifier = if (restoredPosterKey == focusKey) {
+                                    Modifier.focusRequester(restoredPosterFocusRequester)
+                                } else {
+                                    Modifier
+                                },
+                                onFocused = { onPosterFocused(focusKey) },
                                 onClick = { onOpenDetails(entry.type, entry.metaId) },
                                 onRemove = { onRemoveContinueWatching(entry.type, entry.metaId) },
                             )
@@ -371,12 +545,24 @@ private fun VodHomeContent(
                             items = uiState.myList,
                             key = { "mylist_${it.metaKey}" },
                         ) { entry ->
+                            val sourceBadge = if (ProviderVodIdUtils.isProviderMetaId(entry.metaId)) {
+                                PROVIDER_SOURCE_LABEL
+                            } else {
+                                null
+                            }
+                            val focusKey = "ml_${entry.metaKey}"
                             PosterCard(
-                                id = entry.metaId,
                                 title = entry.name,
                                 subtitle = entry.year.ifBlank { entry.type },
                                 posterUrl = entry.posterUrl,
+                                sourceBadge = sourceBadge,
                                 width = cardWidth,
+                                modifier = if (restoredPosterKey == focusKey) {
+                                    Modifier.focusRequester(restoredPosterFocusRequester)
+                                } else {
+                                    Modifier
+                                },
+                                onFocused = { onPosterFocused(focusKey) },
                                 onClick = { onOpenDetails(entry.type, entry.metaId) },
                                 testTag = "vod_mylist_card_${entry.metaId}",
                             )
@@ -399,25 +585,58 @@ private fun VodHomeContent(
             }
         }
 
-        if (!uiState.isLoadingHome && uiState.homeRows.isEmpty() && !uiState.hasEnabledAddons) {
-            item(key = "home_enable_addons") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = stringResource(R.string.vod_no_enabled_addons),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onNavigateToAddons,
-                        modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+        if (!uiState.isLoadingHome && uiState.homeRows.isEmpty()) {
+            if (uiState.sourceFilter == VodSourceFilter.PROVIDER) {
+                item(key = "home_empty_provider") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                            .testTag("vod_provider_empty_home"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(stringResource(R.string.vod_go_to_addons))
+                        Text(
+                            text = if (uiState.hasXtreamPlaylists) {
+                                stringResource(R.string.vod_provider_empty_message)
+                            } else {
+                                stringResource(R.string.vod_provider_no_xtream)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 420.dp),
+                        )
+                        if (uiState.hasXtreamPlaylists) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+                            ) {
+                                Text(stringResource(R.string.vod_refresh))
+                            }
+                        }
+                    }
+                }
+            } else if (!uiState.hasEnabledAddons && uiState.sourceFilter == VodSourceFilter.ADDONS) {
+                item(key = "home_enable_addons") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.vod_no_enabled_addons),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onNavigateToAddons,
+                            modifier = Modifier.tvFocusStyle(RoundedCornerShape(50)),
+                        ) {
+                            Text(stringResource(R.string.vod_go_to_addons))
+                        }
                     }
                 }
             }
@@ -447,7 +666,11 @@ private fun VodHomeContent(
                     Text(
                         text = "${row.addonName} • ${row.type}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = if (row.isProvider) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
                     )
                 }
 
@@ -459,12 +682,19 @@ private fun VodHomeContent(
                         items = row.items,
                         key = { "${row.key}_${it.type}_${it.id}" },
                     ) { item ->
+                        val focusKey = "home_${row.key}_${item.type}_${item.id}"
                         PosterCard(
-                            id = item.id,
                             title = item.name,
                             subtitle = item.year.ifBlank { item.type },
                             posterUrl = item.posterUrl,
+                            sourceBadge = if (row.isProvider) null else null,
                             width = cardWidth,
+                            modifier = if (restoredPosterKey == focusKey) {
+                                Modifier.focusRequester(restoredPosterFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                            onFocused = { onPosterFocused(focusKey) },
                             onClick = { onOpenDetails(item.type, item.id) },
                             testTag = "vod_poster_${row.key}_${item.id}",
                         )
@@ -475,11 +705,14 @@ private fun VodHomeContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VodDiscoverContent(
     uiState: VodUiState,
     isWide: Boolean,
+    isTvMode: Boolean,
+    restoredPosterKey: String?,
+    restoredPosterFocusRequester: FocusRequester,
+    onPosterFocused: (String) -> Unit,
     onSelectType: (String?) -> Unit,
     onSelectCatalog: (String) -> Unit,
     onSelectGenre: (String?) -> Unit,
@@ -519,8 +752,13 @@ private fun VodDiscoverContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(uiState.discoverCatalogs, key = { it.key }) { catalog ->
+                    val label = if (catalog.isProvider) {
+                        catalog.catalogName
+                    } else {
+                        "${catalog.catalogName} (${catalog.addonName})"
+                    }
                     VodModeChip(
-                        label = "${catalog.catalogName} (${catalog.addonName})",
+                        label = label,
                         selected = catalog.key == uiState.selectedCatalogKey,
                         onClick = { onSelectCatalog(catalog.key) },
                         testTag = "vod_catalog_${catalog.key}",
@@ -537,7 +775,13 @@ private fun VodDiscoverContent(
             ) {
                 item {
                     VodModeChip(
-                        label = stringResource(R.string.vod_filter_all_genres),
+                        label = stringResource(
+                            if (activeCatalog?.isProvider == true) {
+                                R.string.vod_filter_all_categories
+                            } else {
+                                R.string.vod_filter_all_genres
+                            },
+                        ),
                         selected = uiState.selectedGenre == null,
                         onClick = { onSelectGenre(null) },
                         testTag = "vod_genre_all",
@@ -571,8 +815,39 @@ private fun VodDiscoverContent(
             return@Column
         }
 
+        if (!uiState.isLoadingDiscover && uiState.discoverItems.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (uiState.sourceFilter == VodSourceFilter.PROVIDER) {
+                        if (uiState.hasXtreamPlaylists) {
+                            stringResource(R.string.vod_provider_empty_message)
+                        } else {
+                            stringResource(R.string.vod_provider_no_xtream)
+                        }
+                    } else {
+                        stringResource(R.string.vod_search_empty)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            return@Column
+        }
+
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = if (isWide) 156.dp else 124.dp),
+            columns = GridCells.Adaptive(
+                minSize = when {
+                    isTvMode -> 180.dp
+                    isWide -> 156.dp
+                    else -> 124.dp
+                },
+            ),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -580,14 +855,21 @@ private fun VodDiscoverContent(
         ) {
             items(
                 items = uiState.discoverItems,
-                key = { "disc_${it.type}_${it.id}" },
+                key = { "disc_${it.sourceLabel}_${it.type}_${it.id}" },
             ) { item ->
+                val focusKey = "disc_${item.sourceLabel}_${item.type}_${item.id}"
                 PosterCard(
-                    id = item.id,
                     title = item.name,
                     subtitle = item.year.ifBlank { item.type },
                     posterUrl = item.posterUrl,
+                    sourceBadge = item.sourceLabel.takeIf { it.isNotBlank() },
                     width = null,
+                    modifier = if (restoredPosterKey == focusKey) {
+                        Modifier.focusRequester(restoredPosterFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                    onFocused = { onPosterFocused(focusKey) },
                     onClick = { onOpenDetails(item.type, item.id) },
                     testTag = "vod_discover_${item.id}",
                 )
@@ -632,6 +914,10 @@ private fun VodDiscoverContent(
 private fun VodSearchContent(
     uiState: VodUiState,
     isWide: Boolean,
+    isTvMode: Boolean,
+    restoredPosterKey: String?,
+    restoredPosterFocusRequester: FocusRequester,
+    onPosterFocused: (String) -> Unit,
     onOpenDetails: (String, String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -672,7 +958,13 @@ private fun VodSearchContent(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = if (isWide) 156.dp else 124.dp),
+            columns = GridCells.Adaptive(
+                minSize = when {
+                    isTvMode -> 180.dp
+                    isWide -> 156.dp
+                    else -> 124.dp
+                },
+            ),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -680,14 +972,24 @@ private fun VodSearchContent(
         ) {
             items(
                 items = uiState.searchResults,
-                key = { "search_${it.type}_${it.id}" },
+                key = { "search_${it.sourceLabel}_${it.type}_${it.id}" },
             ) { item ->
+                val badge = item.sourceLabel.ifBlank {
+                    if (ProviderVodIdUtils.isProviderMetaId(item.id)) PROVIDER_SOURCE_LABEL else null
+                }
+                val focusKey = "search_${item.sourceLabel}_${item.type}_${item.id}"
                 PosterCard(
-                    id = item.id,
                     title = item.name,
                     subtitle = item.year.ifBlank { item.type },
                     posterUrl = item.posterUrl,
+                    sourceBadge = badge,
                     width = null,
+                    modifier = if (restoredPosterKey == focusKey) {
+                        Modifier.focusRequester(restoredPosterFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                    onFocused = { onPosterFocused(focusKey) },
                     onClick = { onOpenDetails(item.type, item.id) },
                     testTag = "vod_search_card_${item.id}",
                 )
@@ -750,6 +1052,9 @@ private fun AddonStatusStrip(
 private fun ContinueWatchingCard(
     entry: VodLibraryEntity,
     width: androidx.compose.ui.unit.Dp,
+    isTvMode: Boolean,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -764,10 +1069,10 @@ private fun ContinueWatchingCard(
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = Modifier
+        modifier = modifier
             .width(width)
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape)
+            .tvFocusStyle(shape, onFocused = onFocused)
             .testTag("vod_continue_${entry.metaId}"),
     ) {
         Column {
@@ -794,19 +1099,21 @@ private fun ContinueWatchingCard(
                             .align(Alignment.Center),
                     )
                 }
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(32.dp)
-                        .padding(4.dp)
-                        .tvFocusStyle(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.vod_remove_continue),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                if (!isTvMode) {
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp)
+                            .padding(4.dp)
+                            .tvFocusStyle(CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.vod_remove_continue),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
             LinearProgressIndicator(
@@ -846,16 +1153,18 @@ private fun ContinueWatchingCard(
 
 @Composable
 private fun PosterCard(
-    id: String,
     title: String,
     subtitle: String,
     posterUrl: String,
+    sourceBadge: String? = null,
     width: androidx.compose.ui.unit.Dp?,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
     testTag: String,
 ) {
     val shape = RoundedCornerShape(14.dp)
-    val baseModifier = if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()
+    val baseModifier = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
     Surface(
         onClick = onClick,
         shape = shape,
@@ -863,7 +1172,7 @@ private fun PosterCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = baseModifier
             .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape)
+            .tvFocusStyle(shape, onFocused = onFocused)
             .testTag(testTag),
     ) {
         Column {
@@ -889,6 +1198,33 @@ private fun PosterCard(
                             .size(36.dp)
                             .align(Alignment.Center),
                     )
+                }
+
+                if (!sourceBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sourceBadge == PROVIDER_SOURCE_LABEL) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    ) {
+                        Text(
+                            text = sourceBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sourceBadge == PROVIDER_SOURCE_LABEL) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -919,6 +1255,7 @@ private fun VodModeChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     testTag: String,
 ) {
     FilterChip(
@@ -937,7 +1274,7 @@ private fun VodModeChip(
             containerColor = MaterialTheme.colorScheme.surface,
             labelColor = MaterialTheme.colorScheme.onSurface,
         ),
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .tvFocusStyle(RoundedCornerShape(12.dp))

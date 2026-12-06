@@ -24,19 +24,25 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.PlaylistType
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.tvFocusStyle
 
@@ -62,6 +68,14 @@ fun AddPlaylistDialog(
     var customEpgUrl by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    val tvModeState = LocalTvModeState.current
+    val initialFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(tvModeState.isTvMode) {
+        if (tvModeState.isTvMode) {
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
 
     val fieldShape = RoundedCornerShape(14.dp)
     val fieldColors = pureStreamTextFieldColors()
@@ -97,6 +111,7 @@ fun AddPlaylistDialog(
                         shape = m3uShape,
                         colors = segmentColors,
                         modifier = Modifier
+                            .focusRequester(initialFocusRequester)
                             .tvFocusStyle(shape = m3uShape)
                             .testTag("playlist_type_m3u"),
                     ) {
@@ -127,6 +142,7 @@ fun AddPlaylistDialog(
                     },
                     label = { Text(stringResource(R.string.playlists_field_name)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier
@@ -146,7 +162,10 @@ fun AddPlaylistDialog(
                         singleLine = true,
                         shape = fieldShape,
                         colors = fieldColors,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
@@ -163,7 +182,10 @@ fun AddPlaylistDialog(
                         singleLine = true,
                         shape = fieldShape,
                         colors = fieldColors,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
@@ -177,6 +199,7 @@ fun AddPlaylistDialog(
                         },
                         label = { Text(stringResource(R.string.playlists_field_username)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         shape = fieldShape,
                         colors = fieldColors,
                         modifier = Modifier
@@ -192,6 +215,10 @@ fun AddPlaylistDialog(
                         },
                         label = { Text(stringResource(R.string.playlists_field_password)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Next,
+                        ),
                         shape = fieldShape,
                         colors = fieldColors,
                         visualTransformation = if (showPassword) {
@@ -237,7 +264,10 @@ fun AddPlaylistDialog(
                     singleLine = true,
                     shape = fieldShape,
                     colors = fieldColors,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)

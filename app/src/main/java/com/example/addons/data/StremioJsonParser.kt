@@ -64,6 +64,7 @@ object StremioJsonParser {
             val name = obj.str("name").ifBlank { return@mapNotNull null }
             val type = obj.str("type").ifBlank { fallbackType }
             val year = obj.str("releaseInfo").ifBlank { obj.str("year") }
+            val (imdbId, tmdbId) = extractExternalIds(obj, id)
             StremioMetaItem(
                 id = id,
                 type = type,
@@ -74,6 +75,8 @@ object StremioJsonParser {
                 rating = obj.str("imdbRating"),
                 description = obj.str("description"),
                 genres = obj.strList("genres").ifEmpty { obj.strList("genre") },
+                imdbId = imdbId,
+                tmdbId = tmdbId,
             )
         }
     }
@@ -88,6 +91,7 @@ object StremioJsonParser {
         val cast = metaObj.strList("cast").ifEmpty { metaObj.strList("actors") }
         val genres = metaObj.strList("genres").ifEmpty { metaObj.strList("genre") }
         val videos = parseVideos(metaObj["videos"])
+        val (imdbId, tmdbId) = extractExternalIds(metaObj, id)
 
         return StremioMetaDetails(
             id = id,
@@ -101,7 +105,22 @@ object StremioJsonParser {
             cast = cast,
             genres = genres,
             videos = videos,
+            imdbId = imdbId,
+            tmdbId = tmdbId,
         )
+    }
+
+    private fun extractExternalIds(obj: JsonObject, primaryId: String): Pair<String, String> {
+        val idsObj = obj["ids"] as? JsonObject
+        val rawImdb = obj.str("imdb_id")
+            .ifBlank { idsObj?.str("imdb").orEmpty() }
+            .ifBlank { if (primaryId.startsWith("tt", ignoreCase = true)) primaryId else "" }
+        val rawTmdb = obj.str("tmdb_id")
+            .ifBlank { obj.str("moviedb_id") }
+            .ifBlank { obj.str("tmdb") }
+            .ifBlank { idsObj?.str("tmdb").orEmpty() }
+            .ifBlank { if (primaryId.startsWith("tmdb:", ignoreCase = true)) primaryId.substringAfter(':') else "" }
+        return rawImdb.trim() to rawTmdb.trim()
     }
 
     fun parseStreams(

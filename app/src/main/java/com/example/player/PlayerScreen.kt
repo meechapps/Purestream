@@ -3,6 +3,7 @@ package com.example.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -91,6 +92,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.live.ChannelLogo
+import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.tvFocusStyle
 
@@ -102,11 +104,30 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tvModeState = LocalTvModeState.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val rootFocusRequester = remember { FocusRequester() }
     val overlayInitialFocusRequester = remember { FocusRequester() }
+    val errorRetryFocusRequester = remember { FocusRequester() }
+
+    val keepScreenOn = uiState.isPlaying && uiState.errorMessage == null
+
+    // Only prevent screen sleep while video is actively playing; allow TV screen savers when paused/idle
+    DisposableEffect(context, keepScreenOn) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            if (keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     // Immersive fullscreen system bar handling
     DisposableEffect(context) {
@@ -141,9 +162,11 @@ fun PlayerScreen(
         }
     }
 
-    // Keep D-pad focus anchored properly when overlay opens or closes
-    LaunchedEffect(uiState.isOverlayVisible, uiState.activeDialog) {
-        if (uiState.activeDialog == PlayerDialogType.NONE) {
+    // Keep D-pad focus anchored properly when overlay or error card opens/closes
+    LaunchedEffect(uiState.isOverlayVisible, uiState.activeDialog, uiState.errorMessage) {
+        if (uiState.errorMessage != null && uiState.activeDialog == PlayerDialogType.NONE) {
+            runCatching { errorRetryFocusRequester.requestFocus() }
+        } else if (uiState.activeDialog == PlayerDialogType.NONE) {
             if (uiState.isOverlayVisible) {
                 runCatching { overlayInitialFocusRequester.requestFocus() }
             } else {
@@ -170,6 +193,11 @@ fun PlayerScreen(
                 if (keyEvent.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
+                val digitChar = keyEvent.key.toDigitCharOrNull()
+                if (digitChar != null && !uiState.isVod && uiState.activeDialog == PlayerDialogType.NONE) {
+                    viewModel.onDigitPressed(digitChar)
+                    return@onPreviewKeyEvent true
+                }
                 when (keyEvent.key) {
                     Key.Back, Key.Escape -> {
                         if (uiState.activeDialog != PlayerDialogType.NONE) {
@@ -178,6 +206,14 @@ fun PlayerScreen(
                             onNavigateBack()
                         }
                         true
+                    }
+                    Key.Menu -> {
+                        if (uiState.activeDialog == PlayerDialogType.NONE) {
+                            viewModel.toggleOverlay()
+                            true
+                        } else {
+                            false
+                        }
                     }
                     Key.ChannelUp -> {
                         if (!uiState.isVod) {
@@ -195,25 +231,39 @@ fun PlayerScreen(
                             false
                         }
                     }
-                    Key.DirectionUp -> {
-                        if (!uiState.isVod && !uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
-                            viewModel.zapChannel(next = true)
+                    Key.MediaPlayPause -> {
+                        viewModel.togglePlayPause()
+                        true
+                    }
+                    Key.MediaPlay -> {
+                        viewModel.play()
+                        true
+                    }
+                    Key.MediaPause -> {
+                        viewModel.pause()
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        if (uiState.isVod) {
+                            viewModel.seekRelative(-10_000L)
                             true
                         } else {
-                            viewModel.showOverlayTemporarily()
                             false
                         }
                     }
-                    Key.DirectionDown -> {
-                        if (!uiState.isVod && !uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
-                            viewModel.zapChannel(next = false)
+                    Key.MediaFastForward -> {
+                        if (uiState.isVod) {
+                            viewModel.seekRelative(10_000L)
                             true
                         } else {
-                            viewModel.showOverlayTemporarily()
                             false
                         }
                     }
-                    Key.Spacebar, Key.MediaPlayPause -> {
+                    Key.MediaStop -> {
+                        onNavigateBack()
+                        true
+                    }
+                    Key.Spacebar -> {
                         if (uiState.isVod) {
                             viewModel.togglePlayPause()
                             true
@@ -222,8 +272,76 @@ fun PlayerScreen(
                             false
                         }
                     }
+                    Key.DirectionUp -> {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (!uiState.isVod && !uiState.isOverlayVisible) {
+                            viewModel.zapChannel(next = true)
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
+                    Key.DirectionDown -> {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (!uiState.isVod && !uiState.isOverlayVisible) {
+                            viewModel.zapChannel(next = false)
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
+                    Key.DirectionLeft -> {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (!uiState.isOverlayVisible) {
+                            if (uiState.isVod) {
+                                viewModel.seekRelative(-10_000L)
+                            } else {
+                                viewModel.openDialog(PlayerDialogType.CHANNEL_LIST)
+                            }
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
+                    Key.DirectionRight -> {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (!uiState.isOverlayVisible) {
+                            if (uiState.isVod) {
+                                viewModel.seekRelative(10_000L)
+                            } else {
+                                viewModel.openDialog(PlayerDialogType.CHANNEL_LIST)
+                            }
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (uiState.channelNumberInput.isNotEmpty()) {
+                            viewModel.confirmChannelNumberJump()
+                            true
+                        } else if (!uiState.isOverlayVisible) {
+                            viewModel.showOverlayTemporarily()
+                            true
+                        } else {
+                            viewModel.showOverlayTemporarily()
+                            false
+                        }
+                    }
                     else -> {
-                        if (!uiState.isOverlayVisible && uiState.activeDialog == PlayerDialogType.NONE) {
+                        if (uiState.activeDialog != PlayerDialogType.NONE) {
+                            false
+                        } else if (!uiState.isOverlayVisible) {
                             viewModel.showOverlayTemporarily()
                             true
                         } else {
@@ -265,7 +383,7 @@ fun PlayerScreen(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
                     useController = false
-                    keepScreenOn = true
+                    this.keepScreenOn = keepScreenOn
                     player = viewModel.player
                     resizeMode = uiState.aspectMode.resizeMode
                 }
@@ -276,6 +394,9 @@ fun PlayerScreen(
                 }
                 if (playerView.resizeMode != uiState.aspectMode.resizeMode) {
                     playerView.resizeMode = uiState.aspectMode.resizeMode
+                }
+                if (playerView.keepScreenOn != keepScreenOn) {
+                    playerView.keepScreenOn = keepScreenOn
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -355,6 +476,7 @@ fun PlayerScreen(
                         Button(
                             onClick = viewModel::retryCurrentStream,
                             modifier = Modifier
+                                .focusRequester(errorRetryFocusRequester)
                                 .tvFocusStyle(RoundedCornerShape(50))
                                 .testTag("player_retry_button"),
                         ) {
@@ -368,6 +490,28 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (uiState.channelNumberInput.isNotEmpty() && !uiState.isVod) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = PureStreamThemeTokens.colors.playerChipBackground,
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        end = if (tvModeState.isTvMode) tvModeState.safeHorizontalMargin + 8.dp else 20.dp,
+                        top = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin + 8.dp else 20.dp,
+                    )
+                    .testTag("player_channel_number_badge"),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_channel_number_badge, uiState.channelNumberInput),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
             }
         }
 
@@ -404,6 +548,7 @@ fun PlayerScreen(
                     viewModel.loadChannel(selectedId)
                 },
                 onDismiss = viewModel::closeDialog,
+                nowNextByChannelId = uiState.channelListNowNext,
             )
         }
     }
@@ -451,8 +596,11 @@ private fun PlayerControlsOverlay(
     onOpenSubtitlePicker: () -> Unit,
     onOpenAspectRatio: () -> Unit,
 ) {
+    val tvModeState = LocalTvModeState.current
     val channel = uiState.channel
     val isFavorite = channel?.isFavorite == true
+    val horizontalSafe = if (tvModeState.isTvMode) tvModeState.safeHorizontalMargin else 0.dp
+    val verticalSafe = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Top scrim + channel/VOD header (subtle purple gradient)
@@ -462,7 +610,12 @@ private fun PlayerControlsOverlay(
                 .align(Alignment.TopCenter)
                 .background(brush = PureStreamThemeTokens.colors.playerTopOverlayGradient)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(
+                    start = 16.dp + horizontalSafe,
+                    end = 16.dp + horizontalSafe,
+                    top = 14.dp + verticalSafe,
+                    bottom = 14.dp,
+                ),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -557,7 +710,12 @@ private fun PlayerControlsOverlay(
                 .align(Alignment.BottomCenter)
                 .background(brush = PureStreamThemeTokens.colors.playerBottomOverlayGradient)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 18.dp),
+                .padding(
+                    start = 16.dp + horizontalSafe,
+                    end = 16.dp + horizontalSafe,
+                    top = 18.dp,
+                    bottom = 18.dp + verticalSafe,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (uiState.isVod && uiState.durationMs > 0L) {
@@ -716,7 +874,17 @@ private fun PlayerControlsOverlay(
                 )
             }
 
-            if (!uiState.isVod) {
+            if (tvModeState.isTvMode) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(
+                        if (uiState.isVod) R.string.player_tv_vod_hint else R.string.player_tv_live_hint,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            } else if (!uiState.isVod) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = stringResource(R.string.player_zap_hint),
@@ -776,6 +944,20 @@ private fun OverlayActionButton(
             )
         }
     }
+}
+
+private fun Key.toDigitCharOrNull(): Char? = when (this) {
+    Key.Zero, Key.NumPad0 -> '0'
+    Key.One, Key.NumPad1 -> '1'
+    Key.Two, Key.NumPad2 -> '2'
+    Key.Three, Key.NumPad3 -> '3'
+    Key.Four, Key.NumPad4 -> '4'
+    Key.Five, Key.NumPad5 -> '5'
+    Key.Six, Key.NumPad6 -> '6'
+    Key.Seven, Key.NumPad7 -> '7'
+    Key.Eight, Key.NumPad8 -> '8'
+    Key.Nine, Key.NumPad9 -> '9'
+    else -> null
 }
 
 private tailrec fun Context.findActivity(): Activity? {
