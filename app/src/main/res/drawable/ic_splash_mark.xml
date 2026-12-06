@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer bold purple play-button shield -->
+    <path
+        android:fillColor="#7B2FF7"
+        android:pathData="M38,31.5 C38,29.1 40.6,27.6 42.7,28.8 L75.2,49.8 C77.2,51.1 77.2,54.0 75.2,55.3 L42.7,76.3 C40.6,77.5 38,76.0 38,73.6 Z" />
+    <!-- Inner electric chartreuse play chevron -->
+    <path
+        android:fillColor="#7FFF00"
+        android:pathData="M43.5,38.2 C43.5,36.8 45.1,35.9 46.3,36.7 L67.8,50.8 C68.9,51.5 68.9,53.2 67.8,53.9 L46.3,68.0 C45.1,68.8 43.5,67.9 43.5,66.5 L49.8,52.35 Z" />
+</vector>

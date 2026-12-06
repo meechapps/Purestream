@@ -1,0 +1,116 @@
+<resources>
+    <string name="app_name">PureStream</string>
+
+    <!-- Bottom Navigation Tabs -->
+    <string name="nav_live_tv">Live TV</string>
+    <string name="nav_movies_series">Movies &amp; Series</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Neutral Player Badge -->
+    <string name="neutral_player_badge">Neutral Media Player • No Built-in Content</string>
+
+    <!-- Movies & Series Placeholder (Stage 5) -->
+    <string name="vod_empty_title">Movies &amp; Series</string>
+    <string name="vod_empty_subtitle">No addons connected yet. You will be able to add your own Stremio-compatible addon URLs here in a later stage.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_playlists_title">Playlists</string>
+    <string name="settings_playlists_empty">No playlists added yet</string>
+    <string name="settings_playlists_count_one">1 playlist configured</string>
+    <string name="settings_playlists_count_many">%1$d playlists configured</string>
+    <string name="settings_playback_title">Playback</string>
+    <string name="settings_playback_default_ua">Standard User-Agent</string>
+    <string name="settings_playback_summary">Buffer: %1$s • %2$s</string>
+    <string name="settings_about_title">About PureStream</string>
+    <string name="settings_about_subtitle">Neutral IPTV &amp; media player. Add your own M3U or Xtream Codes playlists in Playlists above.</string>
+
+    <!-- Playback Settings Screen -->
+    <string name="playback_settings_title">Playback</string>
+    <string name="playback_buffer_title">Buffer Size</string>
+    <string name="playback_buffer_subtitle">Small starts channels fastest; Large reduces stalls on slower connections.</string>
+    <string name="playback_buffer_small">Small</string>
+    <string name="playback_buffer_medium">Medium</string>
+    <string name="playback_buffer_large">Large</string>
+    <string name="playback_user_agent_title">Custom User-Agent</string>
+    <string name="playback_user_agent_subtitle">Leave blank to use the player\'s standard User-Agent.</string>
+    <string name="playback_user_agent_label">User-Agent</string>
+    <string name="playback_user_agent_placeholder">Standard player User-Agent</string>
+    <string name="playback_user_agent_reset">Reset to Default</string>
+    <string name="playback_settings_saved">Playback settings saved.</string>
+
+    <!-- Playlists Screen -->
+    <string name="playlists_title">Playlists</string>
+    <string name="playlists_add">Add Playlist</string>
+    <string name="playlists_empty_title">No Playlists Yet</string>
+    <string name="playlists_empty_subtitle">Add an M3U / M3U8 URL or Xtream Codes account to import your channels.</string>
+    <string name="playlists_type_m3u">M3U URL</string>
+    <string name="playlists_type_xtream">Xtream Codes</string>
+    <string name="playlists_field_name">Playlist Name</string>
+    <string name="playlists_field_m3u_url">M3U / M3U8 URL</string>
+    <string name="playlists_field_server_url">Server URL (e.g. http://host:8080)</string>
+    <string name="playlists_field_username">Username</string>
+    <string name="playlists_field_password">Password</string>
+    <string name="playlists_tap_to_refresh">Tap card to refresh</string>
+    <string name="playlists_importing">Importing playlist…</string>
+    <string name="playlists_rename_title">Rename Playlist</string>
+    <string name="playlists_delete_title">Delete Playlist?</string>
+    <string name="playlists_delete_message">Remove "%1$s" and all of its imported channels from this device?</string>
+
+    <!-- Live TV Screen -->
+    <string name="live_title">Live TV</string>
+    <string name="live_empty_title">No Channels Yet</string>
+    <string name="live_empty_subtitle">Add an M3U URL or Xtream Codes playlist in Settings &gt; Playlists to browse groups and channels.</string>
+    <string name="live_open_playlists">Go to Playlists</string>
+    <string name="live_favorites_group">Favorites</string>
+    <string name="live_recents_group">Recently watched</string>
+    <string name="live_all_channels">All Channels</string>
+    <string name="live_search_groups_hint">Search groups…</string>
+    <string name="live_search_channels_hint">Search channels…</string>
+    <string name="live_no_matching_groups">No groups match your search.</string>
+    <string name="live_no_matching_channels">No channels match your search.</string>
+    <string name="live_no_favorites_yet">No favorite channels yet. Tap the heart icon on any channel to add it here.</string>
+    <string name="live_no_recents_yet">No recently watched channels yet.</string>
+    <string name="live_select_group_prompt">Select a group to view channels</string>
+    <string name="live_channels_count">%1$d channels</string>
+    <string name="live_add_favorite">Add to favorites</string>
+    <string name="live_remove_favorite">Remove from favorites</string>
+
+    <!-- Player Screen -->
+    <string name="player_channel_list">Channels</string>
+    <string name="player_audio_tracks">Audio</string>
+    <string name="player_subtitle_tracks">Subtitles</string>
+    <string name="player_aspect_ratio">Aspect Ratio</string>
+    <string name="player_aspect_fit">Fit</string>
+    <string name="player_aspect_fill">Fill</string>
+    <string name="player_aspect_zoom">Zoom</string>
+    <string name="player_track_auto">Auto</string>
+    <string name="player_track_off">Off</string>
+    <string name="player_no_audio_tracks">No selectable audio tracks available for this stream.</string>
+    <string name="player_no_subtitle_tracks">No subtitle tracks available for this stream.</string>
+    <string name="player_reconnecting">Connection interrupted. Reconnecting…</string>
+    <string name="player_trying_ts_fallback">Switching to MPEG-TS stream…</string>
+    <string name="player_retry">Retry</string>
+    <string name="player_zap_hint">Swipe or press Up/Down to switch channels</string>
+
+    <!-- Common Actions -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_add">Add</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_close">Close</string>
+    <string name="action_show_password">Show password</string>
+    <string name="action_hide_password">Hide password</string>
+
+    <!-- Static App Shortcuts -->
+    <string name="shortcut_open_live_short">Live TV</string>
+    <string name="shortcut_open_live_long">Open Live TV</string>
+    <string name="shortcut_open_guide_short">TV Guide</string>
+    <string name="shortcut_open_guide_long">Open Guide</string>
+    <string name="shortcut_favorites_short">Favorites</string>
+    <string name="shortcut_favorites_long">Open Favorites</string>
+</resources>

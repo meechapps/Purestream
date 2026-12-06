@@ -1,0 +1,55 @@
+package com.example.core.database
+
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "channels",
+    foreignKeys = [
+        ForeignKey(
+            entity = PlaylistEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["playlistId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["playlistId"]),
+        Index(value = ["groupTitle", "sortOrder"]),
+        Index(value = ["name"]),
+        Index(value = ["isFavorite"]),
+        Index(value = ["lastWatchedAt"]),
+    ],
+)
+data class ChannelEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val playlistId: Long,
+    val tvgId: String = "",
+    val tvgName: String = "",
+    val name: String,
+    val logoUrl: String = "",
+    val groupTitle: String,
+    val streamUrl: String,
+    val sortOrder: Int,
+    val isFavorite: Boolean = false,
+    val lastWatchedAt: Long = 0L,
+)
+
+data class ChannelGroupSummary(
+    val groupTitle: String,
+    val channelCount: Int,
+)
+
+data class ChannelPlaybackInfo(
+    @Embedded val channel: ChannelEntity,
+    val playlistType: String,
+)
+
+data class ChannelUserStateSnapshot(
+    val streamUrl: String,
+    val isFavorite: Boolean,
+    val lastWatchedAt: Long,
+)

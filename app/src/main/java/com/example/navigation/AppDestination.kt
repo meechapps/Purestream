@@ -1,0 +1,56 @@
+package com.example.navigation
+
+import android.net.Uri
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.R
+import com.example.live.data.ALL_CHANNELS_GROUP_KEY
+
+const val ROUTE_LIVE = "live"
+const val ROUTE_VOD = "vod"
+const val ROUTE_SETTINGS = "settings"
+const val ROUTE_PLAYLISTS = "playlists"
+const val ROUTE_PLAYBACK_SETTINGS = "playback_settings"
+const val ROUTE_PLAYER = "player/{channelId}?groupKey={groupKey}"
+
+fun playerRoute(
+    channelId: Long,
+    groupKey: String = ALL_CHANNELS_GROUP_KEY,
+): String = "player/$channelId?groupKey=${Uri.encode(groupKey)}"
+
+enum class TopLevelDestination(
+    val route: String,
+    @StringRes val labelResId: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+) {
+    LIVE(
+        route = ROUTE_LIVE,
+        labelResId = R.string.nav_live_tv,
+        selectedIcon = Icons.Filled.LiveTv,
+        unselectedIcon = Icons.Outlined.LiveTv,
+        testTag = "nav_tab_live",
+    ),
+    VOD(
+        route = ROUTE_VOD,
+        labelResId = R.string.nav_movies_series,
+        selectedIcon = Icons.Filled.Movie,
+        unselectedIcon = Icons.Outlined.Movie,
+        testTag = "nav_tab_vod",
+    ),
+    SETTINGS(
+        route = ROUTE_SETTINGS,
+        labelResId = R.string.nav_settings,
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_tab_settings",
+    ),
+}

@@ -1,0 +1,70 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import com.example.assistant.ToolRegistry
+import com.example.command.CommandRouter
+import com.example.core.database.AppDatabase
+import com.example.live.data.ChannelRepository
+import com.example.playlists.data.M3uStreamParser
+import com.example.playlists.data.PlaylistRepository
+import com.example.playlists.data.XtreamClient
+import com.example.settings.data.PlaybackSettingsRepository
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class AppContainer(application: Application) {
+    val appContext: Context = application.applicationContext
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    val database: AppDatabase by lazy {
+        AppDatabase.create(application)
+    }
+
+    private val m3uStreamParser: M3uStreamParser by lazy { M3uStreamParser() }
+    private val xtreamClient: XtreamClient by lazy { XtreamClient(okHttpClient) }
+
+    val playlistRepository: PlaylistRepository by lazy {
+        PlaylistRepository(
+            database = database,
+            okHttpClient = okHttpClient,
+            m3uStreamParser = m3uStreamParser,
+            xtreamClient = xtreamClient,
+        )
+    }
+
+    val channelRepository: ChannelRepository by lazy {
+        ChannelRepository(database.channelDao())
+    }
+
+    val playbackSettingsRepository: PlaybackSettingsRepository by lazy {
+        PlaybackSettingsRepository(application)
+    }
+
+    val toolRegistry: ToolRegistry by lazy {
+        ToolRegistry()
+    }
+
+    val commandRouter: CommandRouter by lazy {
+        CommandRouter(channelRepository = channelRepository)
+    }
+}
+
+class PureStreamApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}

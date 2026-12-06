@@ -1,0 +1,273 @@
+package com.example.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.settings.data.BufferSizePreset
+import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.pureStreamTextFieldColors
+import com.example.ui.theme.tvFocusStyle
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaybackSettingsScreen(
+    viewModel: PlaybackSettingsViewModel,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var userAgentInput by rememberSaveable { mutableStateOf(settings.customUserAgent) }
+    var savedBannerVisible by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(settings.customUserAgent) {
+        userAgentInput = settings.customUserAgent
+    }
+
+    val cardShape = RoundedCornerShape(18.dp)
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("playback_settings_screen"),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(brush = PureStreamThemeTokens.colors.headerGradient),
+            ) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.playback_settings_title)) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .tvFocusStyle(shape = CircleShape)
+                                .testTag("playback_settings_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(PureStreamThemeTokens.colors.headerBorder.copy(alpha = 0.45f)),
+                )
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = stringResource(R.string.playback_buffer_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.playback_buffer_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val presets = BufferSizePreset.entries
+                        val segmentColors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                            activeBorderColor = MaterialTheme.colorScheme.primary,
+                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            inactiveBorderColor = MaterialTheme.colorScheme.outline,
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            presets.forEachIndexed { index, preset ->
+                                val labelRes = when (preset) {
+                                    BufferSizePreset.SMALL -> R.string.playback_buffer_small
+                                    BufferSizePreset.MEDIUM -> R.string.playback_buffer_medium
+                                    BufferSizePreset.LARGE -> R.string.playback_buffer_large
+                                }
+                                val itemShape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = presets.size,
+                                )
+                                SegmentedButton(
+                                    selected = settings.bufferSize == preset,
+                                    onClick = { viewModel.setBufferSize(preset) },
+                                    shape = itemShape,
+                                    colors = segmentColors,
+                                    modifier = Modifier
+                                        .tvFocusStyle(shape = itemShape)
+                                        .testTag("buffer_preset_${preset.name.lowercase()}"),
+                                ) {
+                                    Text(text = stringResource(labelRes))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = stringResource(R.string.playback_user_agent_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.playback_user_agent_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val fieldShape = RoundedCornerShape(14.dp)
+                        OutlinedTextField(
+                            value = userAgentInput,
+                            onValueChange = {
+                                userAgentInput = it
+                                savedBannerVisible = false
+                            },
+                            label = { Text(stringResource(R.string.playback_user_agent_label)) },
+                            placeholder = { Text(stringResource(R.string.playback_user_agent_placeholder)) },
+                            singleLine = true,
+                            shape = fieldShape,
+                            colors = pureStreamTextFieldColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusStyle(shape = fieldShape, focusedScale = 1.015f)
+                                .testTag("playback_user_agent_input"),
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.setCustomUserAgent(userAgentInput)
+                                    savedBannerVisible = true
+                                },
+                                modifier = Modifier
+                                    .tvFocusStyle(RoundedCornerShape(50))
+                                    .testTag("playback_user_agent_save"),
+                            ) {
+                                Text(stringResource(R.string.action_save))
+                            }
+                            if (userAgentInput.isNotBlank() || settings.customUserAgent.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        userAgentInput = ""
+                                        viewModel.setCustomUserAgent("")
+                                        savedBannerVisible = true
+                                    },
+                                    modifier = Modifier
+                                        .tvFocusStyle(RoundedCornerShape(50))
+                                        .testTag("playback_user_agent_reset"),
+                                ) {
+                                    Text(stringResource(R.string.playback_user_agent_reset))
+                                }
+                            }
+                        }
+
+                        if (savedBannerVisible) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.playback_settings_saved),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

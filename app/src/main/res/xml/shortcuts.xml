@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_live_tv"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_open_live_short"
+        android:shortcutLongLabel="@string/shortcut_open_live_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="iptvplayer://open/live"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.purestream.vkmqtr" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_guide"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_open_guide_short"
+        android:shortcutLongLabel="@string/shortcut_open_guide_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="iptvplayer://open/guide"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.purestream.vkmqtr" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_favorites"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_favorites_short"
+        android:shortcutLongLabel="@string/shortcut_favorites_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="iptvplayer://favorites"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.purestream.vkmqtr" />
+    </shortcut>
+</shortcuts>

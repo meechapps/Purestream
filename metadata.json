@@ -1,0 +1,6 @@
+{
+  "name": "PureStream",
+  "description": "A neutral, bring-your-own-source IPTV and media player built with Kotlin and Jetpack Compose.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

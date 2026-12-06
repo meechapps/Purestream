@@ -1,0 +1,413 @@
+package com.example.navigation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.AppContainer
+import com.example.R
+import com.example.command.AppScreenTarget
+import com.example.command.CommandAction
+import com.example.live.LiveScreen
+import com.example.live.LiveViewModel
+import com.example.live.data.ALL_CHANNELS_GROUP_KEY
+import com.example.player.PlayerScreen
+import com.example.player.PlayerViewModel
+import com.example.playlists.PlaylistsScreen
+import com.example.playlists.PlaylistsViewModel
+import com.example.settings.PlaybackSettingsScreen
+import com.example.settings.PlaybackSettingsViewModel
+import com.example.settings.SettingsScreen
+import com.example.settings.SettingsViewModel
+import com.example.ui.theme.PureStreamThemeTokens
+import com.example.ui.theme.tvFocusStyle
+import com.example.vod.VodScreen
+
+/**
+ * Adaptive navigation shell supporting phone bottom NavigationBar and
+ * tablet/landscape NavigationRail so D-pad / TV navigation can extend cleanly later.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PureStreamAppShell(
+    appContainer: AppContainer,
+    modifier: Modifier = Modifier,
+    navController: NavHostController = rememberNavController(),
+) {
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+    val destinations = TopLevelDestination.entries
+    val showTopLevelChrome = destinations.any { dest ->
+        currentDestination?.hierarchy?.any { it.route == dest.route } == true
+    } || currentDestination == null
+
+    val navigateToTab: (TopLevelDestination) -> Unit = { destination ->
+        navController.navigate(destination.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val pendingAction by appContainer.commandRouter.pendingAction.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
+        when (action) {
+            is CommandAction.OpenChannel -> {
+                navController.navigate(playerRoute(action.channelId, ALL_CHANNELS_GROUP_KEY)) {
+                    launchSingleTop = true
+                }
+            }
+            is CommandAction.SearchChannels -> {
+                navigateToTab(TopLevelDestination.LIVE)
+            }
+            is CommandAction.NavigateToScreen -> {
+                when (action.screen) {
+                    AppScreenTarget.LIVE,
+                    AppScreenTarget.FAVORITES -> navigateToTab(TopLevelDestination.LIVE)
+                    AppScreenTarget.VOD -> navigateToTab(TopLevelDestination.VOD)
+                    AppScreenTarget.SETTINGS -> navigateToTab(TopLevelDestination.SETTINGS)
+                    AppScreenTarget.PLAYLISTS -> navController.navigate(ROUTE_PLAYLISTS) {
+                        launchSingleTop = true
+                    }
+                    AppScreenTarget.GUIDE -> Unit
+                }
+            }
+        }
+        appContainer.commandRouter.consumePendingAction()
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                if (showTopLevelChrome) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(brush = PureStreamThemeTokens.colors.headerGradient),
+                    ) {
+                        CenterAlignedTopAppBar(
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                            ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(PureStreamThemeTokens.colors.headerBorder.copy(alpha = 0.45f)),
+                        )
+                    }
+                }
+            },
+            bottomBar = {
+                if (showTopLevelChrome && !useNavigationRail) {
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = MaterialTheme.colorScheme.tertiary,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            destinations.forEach { destination ->
+                                val selected = currentDestination?.hierarchy?.any {
+                                    it.route == destination.route
+                                } == true
+                                val label = stringResource(destination.labelResId)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(destination) },
+                                    colors = navItemColors,
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) {
+                                                destination.selectedIcon
+                                            } else {
+                                                destination.unselectedIcon
+                                            },
+                                            contentDescription = label,
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .tvFocusStyle(RoundedCornerShape(16.dp))
+                                        .testTag(destination.testTag),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            val contentModifier = if (showTopLevelChrome) {
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            } else {
+                Modifier.fillMaxSize()
+            }
+
+            Row(modifier = contentModifier) {
+                if (showTopLevelChrome && useNavigationRail) {
+                    val railItemColors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = MaterialTheme.colorScheme.tertiary,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Start),
+                            ),
+                    ) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        destinations.forEach { destination ->
+                            val selected = currentDestination?.hierarchy?.any {
+                                it.route == destination.route
+                            } == true
+                            val label = stringResource(destination.labelResId)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTab(destination) },
+                                colors = railItemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) {
+                                            destination.selectedIcon
+                                        } else {
+                                            destination.unselectedIcon
+                                        },
+                                        contentDescription = label,
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .tvFocusStyle(RoundedCornerShape(16.dp))
+                                    .testTag(destination.testTag),
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    PureStreamNavHost(
+                        navController = navController,
+                        appContainer = appContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PureStreamNavHost(
+    navController: NavHostController,
+    appContainer: AppContainer,
+    modifier: Modifier = Modifier,
+) {
+    NavHost(
+        navController = navController,
+        startDestination = ROUTE_LIVE,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        composable(ROUTE_LIVE) {
+            val viewModel: LiveViewModel = viewModel(
+                factory = LiveViewModel.provideFactory(
+                    channelRepository = appContainer.channelRepository,
+                    playlistRepository = appContainer.playlistRepository,
+                ),
+            )
+            val pendingSearch by appContainer.commandRouter.pendingSearchQuery.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingSearch) {
+                val query = pendingSearch
+                if (!query.isNullOrBlank()) {
+                    viewModel.applyExternalSearch(query)
+                    appContainer.commandRouter.consumePendingSearchQuery()
+                }
+            }
+            val pendingGroupKey by appContainer.commandRouter.pendingLiveGroupKey.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingGroupKey) {
+                val groupKey = pendingGroupKey
+                if (!groupKey.isNullOrBlank()) {
+                    viewModel.selectGroup(groupKey)
+                    appContainer.commandRouter.consumePendingLiveGroupKey()
+                }
+            }
+            LiveScreen(
+                viewModel = viewModel,
+                onChannelClick = { channelId, groupKey ->
+                    navController.navigate(playerRoute(channelId, groupKey))
+                },
+                onNavigateToPlaylists = {
+                    navController.navigate(ROUTE_PLAYLISTS)
+                },
+            )
+        }
+        composable(ROUTE_VOD) {
+            VodScreen()
+        }
+        composable(ROUTE_SETTINGS) {
+            val viewModel: SettingsViewModel = viewModel(
+                factory = SettingsViewModel.provideFactory(
+                    playlistRepository = appContainer.playlistRepository,
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                ),
+            )
+            SettingsScreen(
+                viewModel = viewModel,
+                onNavigateToPlaylists = {
+                    navController.navigate(ROUTE_PLAYLISTS)
+                },
+                onNavigateToPlaybackSettings = {
+                    navController.navigate(ROUTE_PLAYBACK_SETTINGS)
+                },
+            )
+        }
+        composable(ROUTE_PLAYBACK_SETTINGS) {
+            val viewModel: PlaybackSettingsViewModel = viewModel(
+                factory = PlaybackSettingsViewModel.provideFactory(
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                ),
+            )
+            PlaybackSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(ROUTE_PLAYLISTS) {
+            val viewModel: PlaylistsViewModel = viewModel(
+                factory = PlaylistsViewModel.provideFactory(appContainer.playlistRepository),
+            )
+            PlaylistsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(
+            route = ROUTE_PLAYER,
+            arguments = listOf(
+                navArgument("channelId") { type = NavType.LongType },
+                navArgument("groupKey") {
+                    type = NavType.StringType
+                    defaultValue = ALL_CHANNELS_GROUP_KEY
+                },
+            ),
+        ) { backStackEntry ->
+            val channelId = backStackEntry.arguments?.getLong("channelId") ?: return@composable
+            val groupKey = backStackEntry.arguments?.getString("groupKey") ?: ALL_CHANNELS_GROUP_KEY
+            val viewModel: PlayerViewModel = viewModel(
+                factory = PlayerViewModel.provideFactory(
+                    channelId = channelId,
+                    groupKey = groupKey,
+                    appContext = appContainer.appContext,
+                    okHttpClient = appContainer.okHttpClient,
+                    channelRepository = appContainer.channelRepository,
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
+                ),
+            )
+            PlayerScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+    }
+}
