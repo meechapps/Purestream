@@ -57,6 +57,7 @@ import com.example.ui.theme.tvFocusStyle
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateToPlaylists: () -> Unit,
+    onNavigateToGroups: () -> Unit = {},
     onNavigateToAddons: () -> Unit,
     onNavigateToPlaybackSettings: () -> Unit,
     onNavigateToGuideSettings: () -> Unit,
@@ -135,6 +136,51 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = playlistSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onNavigateToGroups,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_groups_item")
+                    .testTag("settings_groups_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_groups_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = stringResource(R.string.settings_groups_subtitle),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

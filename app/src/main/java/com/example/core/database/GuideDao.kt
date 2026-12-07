@@ -17,6 +17,11 @@ data class GuideSearchHit(
     val endTimeMs: Long,
 )
 
+data class PlaylistProgrammeCount(
+    val playlistId: Long,
+    val programCount: Int,
+)
+
 @Dao
 interface GuideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -64,6 +69,9 @@ interface GuideDao {
 
     @Query("SELECT COUNT(*) FROM epg_programmes WHERE playlistId = :playlistId")
     suspend fun countProgrammesForPlaylist(playlistId: Long): Int
+
+    @Query("SELECT playlistId, COUNT(*) AS programCount FROM epg_programmes GROUP BY playlistId")
+    fun observeProgrammeCountsByPlaylist(): Flow<List<PlaylistProgrammeCount>>
 
     @Query(
         """

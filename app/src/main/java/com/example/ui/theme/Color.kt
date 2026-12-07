@@ -8,6 +8,8 @@ val PlumSurface = Color(0xFF17121F)
 val PlumSurfaceElevated = Color(0xFF211A2E)
 val PlumSurfaceHighest = Color(0xFF2B223B)
 val PlumOutline = Color(0xFF3B2F52)
+val GuideSurfaceAiring = Color(0xFF241A33)
+val GuidePreviewBackdrop = Color(0xFF120D1A)
 val PureBlack = Color(0xFF000000)
 
 // Primary accent: electric chartreuse with black content on top

@@ -46,12 +46,17 @@ class AppContainer(application: Application) {
     private val m3uStreamParser: M3uStreamParser by lazy { M3uStreamParser() }
     private val xtreamClient: XtreamClient by lazy { XtreamClient(okHttpClient) }
 
+    val groupOverrideRepository: com.example.settings.data.GroupOverrideRepository by lazy {
+        com.example.settings.data.GroupOverrideRepository(database)
+    }
+
     val playlistRepository: PlaylistRepository by lazy {
         PlaylistRepository(
             database = database,
             okHttpClient = okHttpClient,
             m3uStreamParser = m3uStreamParser,
             xtreamClient = xtreamClient,
+            groupOverrideRepository = groupOverrideRepository,
         )
     }
 

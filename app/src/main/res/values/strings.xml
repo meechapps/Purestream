@@ -5,6 +5,7 @@
     <string name="nav_live_tv">Live TV</string>
     <string name="nav_guide">Guide</string>
     <string name="nav_movies_series">Movies &amp; Series</string>
+    <string name="nav_search">Search</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Neutral Player Badge -->
@@ -147,6 +148,19 @@
     <string name="playlists_rename_title">Rename Playlist</string>
     <string name="playlists_delete_title">Delete Playlist?</string>
     <string name="playlists_delete_message">Remove "%1$s" and all of its imported channels from this device?</string>
+    <string name="playlists_guide_status_action">Guide status</string>
+    <string name="playlists_guide_status_title">Guide status</string>
+    <string name="playlists_guide_url_label">Guide URL</string>
+    <string name="playlists_guide_url_found">Found • %1$s</string>
+    <string name="playlists_guide_url_not_found">Not found</string>
+    <string name="playlists_guide_last_import_label">Last import</string>
+    <string name="playlists_guide_programs_stored_label">Programs stored</string>
+    <string name="playlists_guide_channels_matched_label">Channels matched</string>
+    <string name="playlists_guide_channels_matched_value">%1$d / %2$d</string>
+    <string name="playlists_guide_last_error_label">Last import error</string>
+    <string name="playlists_guide_refresh_now">Refresh guide now</string>
+    <string name="playlists_guide_manual_url_label">Enter guide URL manually</string>
+    <string name="playlists_guide_save_url">Save URL</string>
 
     <!-- Live TV Screen -->
     <string name="live_title">Live TV</string>
@@ -174,6 +188,10 @@
     <string name="guide_title">TV Guide</string>
     <string name="guide_empty_no_channels_title">No Channels Yet</string>
     <string name="guide_empty_no_channels_subtitle">Add a playlist in Settings &gt; Playlists to load your channels and TV guide.</string>
+    <string name="guide_empty_matched_only_message">No channels with guide data yet. Turn this off to see all channels</string>
+    <string name="guide_turn_off_matched_only">Turn off</string>
+    <string name="guide_show_all_channels">Show all channels</string>
+    <string name="guide_empty_group_message">No channels in this group.</string>
     <string name="guide_empty_no_data_banner">No TV guide programmes loaded yet. Add an XMLTV URL in Playlists or tap Refresh guide.</string>
     <string name="guide_search_hint">Search channels in guide…</string>
     <string name="guide_filter_matched_only">With guide</string>
@@ -277,4 +295,64 @@
     <string name="player_channel_number_badge">Ch %1$s</string>
     <string name="player_tv_live_hint">Up/Down: channel • Left/Right: channels • 0–9: jump • OK/Menu: controls</string>
     <string name="player_tv_vod_hint">Left/Right: seek 10s • OK/Menu: controls • Play/Pause: toggle</string>
+
+    <!-- TV Guide Options & Preview -->
+    <string name="guide_remaining_minutes">%1$d min</string>
+    <string name="guide_options_title">Guide options</string>
+    <string name="guide_options_button">Options</string>
+    <string name="guide_option_group">Group</string>
+    <string name="guide_option_group_all">All</string>
+    <string name="guide_option_favorites">Favorites</string>
+    <string name="guide_option_select_group">Select group</string>
+    <string name="guide_option_matched_only">Only channels with guide</string>
+    <string name="guide_preview_buffering">Starting preview…</string>
+    <string name="guide_preview_error">Preview unavailable</string>
+
+    <!-- Unified Search Screen -->
+    <string name="search_title">Search</string>
+    <string name="search_input_hint">Search channels, TV guide, movies &amp; series…</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_channels">Channels</string>
+    <string name="search_filter_guide">Guide</string>
+    <string name="search_filter_vod">Movies &amp; Series</string>
+    <string name="search_prompt_title">Search PureStream</string>
+    <string name="search_prompt_subtitle">Find Live TV channels, upcoming TV guide programmes, or movies and series.</string>
+    <string name="search_empty_results">No matching results found.</string>
+    <string name="search_badge_channel">Channel</string>
+    <string name="search_badge_guide">Guide</string>
+    <string name="search_badge_movie">Movie</string>
+    <string name="search_badge_series">Series</string>
+
+    <!-- Group Organizer Settings & Guide Group Panel -->
+    <string name="settings_groups_title">Groups</string>
+    <string name="settings_groups_subtitle">Organize, rename, and reorder channel groups</string>
+    <string name="groups_organizer_title">Group Organizer</string>
+    <string name="groups_select_playlist">Playlist</string>
+    <string name="groups_search_placeholder">Search groups…</string>
+    <string name="groups_include_all">Include all</string>
+    <string name="groups_exclude_all">Exclude all</string>
+    <string name="groups_reset_defaults">Reset to defaults</string>
+    <string name="groups_count_channels">%1$d channels</string>
+    <string name="groups_count_channels_one">1 channel</string>
+    <string name="groups_badge_new">NEW</string>
+    <string name="groups_badge_renamed">renamed</string>
+    <string name="groups_original_label">Original: %1$s</string>
+    <string name="groups_action_menu_title">Group Actions</string>
+    <string name="groups_action_rename">Rename</string>
+    <string name="groups_action_include">Include</string>
+    <string name="groups_action_exclude">Exclude</string>
+    <string name="groups_action_move_up">Move up</string>
+    <string name="groups_action_move_down">Move down</string>
+    <string name="groups_action_move_top">Move to top</string>
+    <string name="groups_action_move_bottom">Move to bottom</string>
+    <string name="groups_rename_dialog_title">Rename Group</string>
+    <string name="groups_rename_dialog_subtitle">Custom display name for this group across PureStream.</string>
+    <string name="groups_rename_field_label">Group Name</string>
+    <string name="groups_rename_save">Save</string>
+    <string name="groups_rename_cancel">Cancel</string>
+    <string name="groups_empty_title">No Groups Found</string>
+    <string name="groups_empty_subtitle">Add a playlist first or clear your search filter.</string>
+    <string name="guide_group_all_channels">All channels</string>
+    <string name="guide_group_favorites">Favorites</string>
+    <string name="guide_group_recents">Recently watched</string>
 </resources>

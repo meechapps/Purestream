@@ -9,6 +9,7 @@ import com.example.core.database.PlaylistEntity
 import com.example.core.database.PlaylistType
 import com.example.guide.data.GuideRepository
 import com.example.guide.data.GuideSyncStatus
+import com.example.guide.data.PlaylistGuideStats
 import com.example.playlists.data.PlaylistImportStatus
 import com.example.playlists.data.PlaylistRepository
 import com.example.vod.data.ProviderVodRepository
@@ -25,6 +26,7 @@ data class PlaylistsUiState(
     val importStatus: PlaylistImportStatus = PlaylistImportStatus(),
     val guideSyncStatus: GuideSyncStatus = GuideSyncStatus(),
     val providerSyncStatus: ProviderVodSyncStatus = ProviderVodSyncStatus(),
+    val playlistGuideStats: Map<Long, PlaylistGuideStats> = emptyMap(),
 )
 
 class PlaylistsViewModel(
@@ -40,12 +42,14 @@ class PlaylistsViewModel(
         playlistRepository.importStatus,
         guideRepository.syncStatus,
         providerVodRepository?.syncStatus ?: emptyProviderStatus,
-    ) { playlists, status, guideStatus, providerStatus ->
+        guideRepository.observePlaylistGuideStats(),
+    ) { playlists, status, guideStatus, providerStatus, guideStats ->
         PlaylistsUiState(
             playlists = playlists,
             importStatus = status,
             guideSyncStatus = guideStatus,
             providerSyncStatus = providerStatus,
+            playlistGuideStats = guideStats,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -98,6 +102,12 @@ class PlaylistsViewModel(
                     launch { providerVodRepository?.refreshProviderLibraryForPlaylist(playlistId) }
                 }
             }
+        }
+    }
+
+    fun refreshGuideForPlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            guideRepository.refreshGuideForPlaylist(playlistId)
         }
     }
 

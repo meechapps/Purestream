@@ -6,10 +6,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
@@ -18,8 +20,10 @@ import com.example.live.data.ALL_CHANNELS_GROUP_KEY
 const val ROUTE_LIVE = "live"
 const val ROUTE_GUIDE = "guide"
 const val ROUTE_VOD = "vod"
+const val ROUTE_SEARCH = "search"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PLAYLISTS = "playlists"
+const val ROUTE_GROUPS_SETTINGS = "groups_settings"
 const val ROUTE_ADDONS_SETTINGS = "addons_settings"
 const val ROUTE_PLAYBACK_SETTINGS = "playback_settings"
 const val ROUTE_GUIDE_SETTINGS = "guide_settings"
@@ -47,6 +51,7 @@ enum class TopLevelDestination(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String,
+    val isImmersiveOnTv: Boolean = false,
 ) {
     LIVE(
         route = ROUTE_LIVE,
@@ -61,6 +66,7 @@ enum class TopLevelDestination(
         selectedIcon = Icons.Filled.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
         testTag = "nav_tab_guide",
+        isImmersiveOnTv = true,
     ),
     VOD(
         route = ROUTE_VOD,
@@ -68,6 +74,13 @@ enum class TopLevelDestination(
         selectedIcon = Icons.Filled.Movie,
         unselectedIcon = Icons.Outlined.Movie,
         testTag = "nav_tab_vod",
+    ),
+    SEARCH(
+        route = ROUTE_SEARCH,
+        labelResId = R.string.nav_search,
+        selectedIcon = Icons.Filled.Search,
+        unselectedIcon = Icons.Outlined.Search,
+        testTag = "nav_tab_search",
     ),
     SETTINGS(
         route = ROUTE_SETTINGS,

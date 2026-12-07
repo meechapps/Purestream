@@ -29,6 +29,7 @@ class ChannelRepository(
 ) {
     val groups: Flow<List<ChannelGroupSummary>> = channelDao.observeGroups()
     val totalChannelCount: Flow<Int> = channelDao.observeTotalChannelCount()
+    val matchedChannelCount: Flow<Int> = channelDao.observeMatchedChannelCount()
     val hiddenChannelCount: Flow<Int> = channelDao.observeHiddenChannelCount()
     val favoriteCount: Flow<Int> = channelDao.observeFavoriteCount()
     val recentCount: Flow<Int> = channelDao.observeRecentCount()
@@ -55,6 +56,31 @@ class ChannelRepository(
 
     suspend fun getChannelById(channelId: Long): ChannelEntity? = withContext(Dispatchers.IO) {
         channelDao.getChannelById(channelId)
+    }
+
+    suspend fun getLastWatchedChannel(): ChannelEntity? = withContext(Dispatchers.IO) {
+        channelDao.getLastWatchedChannel()
+    }
+
+    suspend fun getChannelsByIds(channelIds: List<Long>): Map<Long, ChannelEntity> = withContext(Dispatchers.IO) {
+        if (channelIds.isEmpty()) return@withContext emptyMap()
+        channelIds.distinct().chunked(450).flatMap { chunk ->
+            channelDao.getChannelsByIds(chunk)
+        }.associateBy { it.id }
+    }
+
+    suspend fun searchChannelEntities(
+        query: String,
+        limit: Int = 30,
+    ): List<ChannelEntity> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        channelDao.getChannelsPage(
+            groupTitle = null,
+            query = clean,
+            limit = limit,
+            offset = 0,
+        )
     }
 
     suspend fun searchGroups(

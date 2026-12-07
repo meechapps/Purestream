@@ -1,6 +1,9 @@
 package com.example.navigation
 
 import android.net.Uri
+import com.example.settings.GroupsSettingsScreen
+import com.example.settings.GroupsSettingsViewModel
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -8,6 +11,8 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -61,8 +66,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,6 +108,8 @@ import com.example.player.PlayerScreen
 import com.example.player.PlayerViewModel
 import com.example.playlists.PlaylistsScreen
 import com.example.playlists.PlaylistsViewModel
+import com.example.search.SearchScreen
+import com.example.search.SearchViewModel
 import com.example.settings.GuideSettingsScreen
 import com.example.settings.GuideSettingsViewModel
 import com.example.settings.PlaybackSettingsScreen
@@ -132,9 +143,10 @@ fun PureStreamAppShell(
     val currentRoute = currentDestination?.route
     val isPlayerRoute = currentRoute == ROUTE_PLAYER || currentRoute == ROUTE_VOD_PLAYER
     val destinations = TopLevelDestination.entries
-    val showTopLevelChrome = destinations.any { dest ->
+    val activeTopLevelDestination = destinations.firstOrNull { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
-    } || currentDestination == null
+    }
+    val showTopLevelChrome = activeTopLevelDestination != null || currentDestination == null
 
     val navigateToTab: (TopLevelDestination) -> Unit = { destination ->
         navController.navigate(destination.route) {
@@ -237,6 +249,17 @@ fun PureStreamAppShell(
             availableHeight = maxHeight - (safeVerticalMargin * 2),
         )
         val useStandardNavigationRail = !resolvedTvModeState.isTvMode && adaptiveInfo.isWideScreen
+        val isCurrentImmersiveOnTv = resolvedTvModeState.isTvMode &&
+            (activeTopLevelDestination?.isImmersiveOnTv == true)
+        var isImmersiveSidebarRevealed by rememberSaveable(activeTopLevelDestination?.route) {
+            mutableStateOf(false)
+        }
+        val railFocusRequesters = remember {
+            TopLevelDestination.entries.associateWith { FocusRequester() }
+        }
+        val showTvNavRail = showTopLevelChrome &&
+            resolvedTvModeState.isTvMode &&
+            (!isCurrentImmersiveOnTv || isImmersiveSidebarRevealed)
 
         CompositionLocalProvider(
             LocalAdaptiveLayoutInfo provides adaptiveInfo,
@@ -375,16 +398,43 @@ fun PureStreamAppShell(
 
                 Row(modifier = contentModifier) {
                     if (showTopLevelChrome && resolvedTvModeState.isTvMode) {
-                        TvCollapsingNavRail(
-                            destinations = destinations,
-                            isDestinationSelected = { destination ->
-                                currentDestination?.hierarchy?.any { it.route == destination.route } == true
-                            },
-                            showAssistantItem = assistantUiState.isEnabled,
-                            onDestinationClick = navigateToTab,
-                            onAssistantClick = { isAssistantSheetOpen = true },
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        AnimatedVisibility(
+                            visible = showTvNavRail,
+                            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+                            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .focusProperties { canFocus = showTvNavRail },
+                            ) {
+                                TvCollapsingNavRail(
+                                    destinations = destinations,
+                                    railFocusRequesters = railFocusRequesters,
+                                    focusOnRevealDestination = if (isCurrentImmersiveOnTv && isImmersiveSidebarRevealed) {
+                                        activeTopLevelDestination
+                                    } else {
+                                        null
+                                    },
+                                    isDestinationSelected = { destination ->
+                                        currentDestination?.hierarchy?.any { it.route == destination.route } == true
+                                    },
+                                    showAssistantItem = assistantUiState.isEnabled,
+                                    onDestinationClick = { destination ->
+                                        if (destination == activeTopLevelDestination &&
+                                            destination.isImmersiveOnTv &&
+                                            resolvedTvModeState.isTvMode
+                                        ) {
+                                            isImmersiveSidebarRevealed = false
+                                        } else {
+                                            navigateToTab(destination)
+                                        }
+                                    },
+                                    onAssistantClick = { isAssistantSheetOpen = true },
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                            }
+                        }
                     } else if (showTopLevelChrome && useStandardNavigationRail) {
                         val railItemColors = NavigationRailItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
@@ -452,6 +502,9 @@ fun PureStreamAppShell(
                             navController = navController,
                             appContainer = appContainer,
                         )
+                        BackHandler(enabled = isCurrentImmersiveOnTv && !isImmersiveSidebarRevealed) {
+                            isImmersiveSidebarRevealed = true
+                        }
                     }
                 }
             }
@@ -480,12 +533,29 @@ fun PureStreamAppShell(
 @Composable
 private fun TvCollapsingNavRail(
     destinations: List<TopLevelDestination>,
+    railFocusRequesters: Map<TopLevelDestination, FocusRequester>,
+    focusOnRevealDestination: TopLevelDestination?,
     isDestinationSelected: (TopLevelDestination) -> Boolean,
     showAssistantItem: Boolean,
     onDestinationClick: (TopLevelDestination) -> Unit,
     onAssistantClick: () -> Unit,
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(focusOnRevealDestination) {
+        val target = focusOnRevealDestination ?: return@LaunchedEffect
+        val requester = railFocusRequesters[target] ?: return@LaunchedEffect
+        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+        inputModeManager.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+        repeat(30) {
+            withFrameNanos { }
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            inputModeManager.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+            runCatching { requester.requestFocus() }
+            if (isExpanded) return@LaunchedEffect
+        }
+    }
     val railWidth by animateDpAsState(
         targetValue = if (isExpanded) 232.dp else 76.dp,
         animationSpec = spring(),
@@ -514,6 +584,7 @@ private fun TvCollapsingNavRail(
             destinations.forEach { destination ->
                 val selected = isDestinationSelected(destination)
                 val label = stringResource(destination.labelResId)
+                val requester = railFocusRequesters[destination]
                 TvNavRailItem(
                     icon = if (selected) destination.selectedIcon else destination.unselectedIcon,
                     label = label,
@@ -521,6 +592,7 @@ private fun TvCollapsingNavRail(
                     expanded = isExpanded,
                     onClick = { onDestinationClick(destination) },
                     testTag = destination.testTag,
+                    modifier = if (requester != null) Modifier.focusRequester(requester) else Modifier,
                 )
             }
 
@@ -548,6 +620,7 @@ private fun TvNavRailItem(
     expanded: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
 ) {
     val itemShape = RoundedCornerShape(14.dp)
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -558,7 +631,7 @@ private fun TvNavRailItem(
         shape = itemShape,
         color = Color.Transparent,
         border = null,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .drawBehind {
@@ -666,6 +739,8 @@ private fun PureStreamNavHost(
                     channelRepository = appContainer.channelRepository,
                     guideRepository = appContainer.guideRepository,
                     guideSettingsRepository = appContainer.guideSettingsRepository,
+                    okHttpClient = appContainer.okHttpClient,
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
                 ),
             )
             GuideScreen(
@@ -693,6 +768,25 @@ private fun PureStreamNavHost(
                 },
                 onNavigateToAddons = {
                     navController.navigate(ROUTE_ADDONS_SETTINGS)
+                },
+            )
+        }
+        composable(ROUTE_SEARCH) {
+            val viewModel: SearchViewModel = viewModel(
+                factory = SearchViewModel.provideFactory(
+                    channelRepository = appContainer.channelRepository,
+                    guideRepository = appContainer.guideRepository,
+                    guideSettingsRepository = appContainer.guideSettingsRepository,
+                    vodRepository = appContainer.vodRepository,
+                ),
+            )
+            SearchScreen(
+                viewModel = viewModel,
+                onChannelClick = { channelId ->
+                    navController.navigate(playerRoute(channelId, ALL_CHANNELS_GROUP_KEY))
+                },
+                onOpenVodDetails = { type, metaId ->
+                    navController.navigate(vodDetailsRoute(type, metaId))
                 },
             )
         }
@@ -739,6 +833,9 @@ private fun PureStreamNavHost(
                 onNavigateToPlaylists = {
                     navController.navigate(ROUTE_PLAYLISTS)
                 },
+                onNavigateToGroups = {
+                    navController.navigate(ROUTE_GROUPS_SETTINGS)
+                },
                 onNavigateToAddons = {
                     navController.navigate(ROUTE_ADDONS_SETTINGS)
                 },
@@ -748,6 +845,18 @@ private fun PureStreamNavHost(
                 onNavigateToGuideSettings = {
                     navController.navigate(ROUTE_GUIDE_SETTINGS)
                 },
+            )
+        }
+        composable(ROUTE_GROUPS_SETTINGS) {
+            val viewModel: GroupsSettingsViewModel = viewModel(
+                factory = GroupsSettingsViewModel.provideFactory(
+                    playlistRepository = appContainer.playlistRepository,
+                    groupOverrideRepository = appContainer.groupOverrideRepository,
+                ),
+            )
+            GroupsSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
         composable(ROUTE_ADDONS_SETTINGS) {

@@ -60,6 +60,8 @@ data class PureStreamExtendedColors(
     val headerBorder: Color = PlumOutline,
     val playerBackdrop: Color = PureBlack,
     val playerChipBackground: Color = PlayerChipSurface,
+    val guideAiringSurface: Color = GuideSurfaceAiring,
+    val guidePreviewBackdrop: Color = GuidePreviewBackdrop,
     val headerGradient: Brush = Brush.verticalGradient(
         colors = listOf(PurpleHeaderStart, PurpleHeaderMid, ObsidianBackground),
     ),

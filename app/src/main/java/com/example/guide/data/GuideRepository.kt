@@ -1,5 +1,6 @@
 package com.example.guide.data
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.example.core.database.AppDatabase
 import com.example.core.database.ChannelEntity
@@ -12,23 +13,35 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
+private const val GUIDE_LOG_TAG = "PureStreamGuide"
 private const val HOURS_RETENTION_PAST = 12L
 private const val HOUR_MS = 3_600_000L
 private const val SQLITE_IN_CHUNK_SIZE = 450
 private const val MATCH_BATCH_SIZE = 1000
 private val URL_STRIP_REGEX = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+private val CREDENTIAL_STRIP_REGEX = Regex("([?&](?:username|password|token|api_key)=)[^&\\s]+", RegexOption.IGNORE_CASE)
+private val USERINFO_STRIP_REGEX = Regex("[^\\s/@]+:[^\\s/@]+@")
+
+fun extractGuideDomain(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    return trimmed.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+}
 
 data class GuideSyncStatus(
     val isSyncing: Boolean = false,
@@ -81,11 +94,42 @@ data class GuideChannelProgramSummary(
     val next: DisplayProgramme?,
 )
 
+data class PlaylistGuideStats(
+    val playlistId: Long,
+    val programCount: Int = 0,
+    val matchedChannels: Int = 0,
+    val totalChannels: Int = 0,
+)
+
+private data class ChannelMatchSummary(
+    val totalChannels: Int,
+    val matchedChannels: Int,
+    val updatedChannels: Int,
+)
+
+private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+    var bytesRead: Long = 0L
+        private set
+
+    override fun read(): Int {
+        val b = super.read()
+        if (b != -1) bytesRead++
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val count = super.read(b, off, len)
+        if (count > 0) bytesRead += count
+        return count
+    }
+}
+
 class GuideRepository(
     private val database: AppDatabase,
     private val okHttpClient: OkHttpClient,
     private val guideSettingsRepository: GuideSettingsRepository,
     private val xmltvStreamParser: XmltvStreamParser = XmltvStreamParser(),
+    private val guideLogger: (String, String) -> Unit = { tag, msg -> runCatching { Log.i(tag, msg) } },
 ) {
     private val playlistDao = database.playlistDao()
     private val channelDao = database.channelDao()
@@ -97,6 +141,27 @@ class GuideRepository(
 
     val totalProgrammeCount: Flow<Int> = guideDao.observeTotalProgrammeCount()
     val totalGuideChannelCount: Flow<Int> = guideDao.observeTotalGuideChannelCount()
+
+    fun observePlaylistGuideStats(): Flow<Map<Long, PlaylistGuideStats>> {
+        return combine(
+            guideDao.observeProgrammeCountsByPlaylist(),
+            channelDao.observeChannelMatchStatsByPlaylist(),
+        ) { programmeCounts, channelStats ->
+            val progByPlaylist = programmeCounts.associateBy { it.playlistId }
+            val chanByPlaylist = channelStats.associateBy { it.playlistId }
+            val allIds = progByPlaylist.keys + chanByPlaylist.keys
+            allIds.associateWith { playlistId ->
+                val p = progByPlaylist[playlistId]
+                val c = chanByPlaylist[playlistId]
+                PlaylistGuideStats(
+                    playlistId = playlistId,
+                    programCount = p?.programCount ?: 0,
+                    matchedChannels = c?.matchedChannels ?: 0,
+                    totalChannels = c?.totalChannels ?: 0,
+                )
+            }
+        }
+    }
 
     fun clearSyncError() {
         _syncStatus.update { it.copy(lastErrorMessage = null) }
@@ -112,7 +177,11 @@ class GuideRepository(
                 val playlistsWithGuide = allPlaylists.filter { it.effectiveEpgUrl.isNotBlank() }
 
                 if (playlistsWithGuide.isEmpty()) {
-                    recomputeAllChannelMatchesInternal()
+                    logGuide("No playlists with guide URL configured; recomputing channel matches")
+                    val matchSummary = recomputeAllChannelMatchesInternal()
+                    logGuide(
+                        "Matched channels: ${matchSummary.matchedChannels} of ${matchSummary.totalChannels} channels matched",
+                    )
                     _syncStatus.update {
                         it.copy(
                             isSyncing = false,
@@ -125,6 +194,7 @@ class GuideRepository(
                     return@withContext Result.success(0)
                 }
 
+                logGuide("Starting guide refresh for ${playlistsWithGuide.size} playlist(s)")
                 _syncStatus.update {
                     it.copy(
                         isSyncing = true,
@@ -169,6 +239,7 @@ class GuideRepository(
                         )
                     }.onFailure { throwable ->
                         val message = toFriendlyError(throwable)
+                        logGuide("Guide import failed for playlist #${playlist.id}: ${sanitizeForLog(message)}")
                         errors.add("${playlist.name}: $message")
                         playlistDao.updatePlaylistEpgStatus(
                             id = playlist.id,
@@ -180,7 +251,10 @@ class GuideRepository(
                 }
 
                 guideDao.pruneExpiredProgrammes(nowMs - HOURS_RETENTION_PAST * HOUR_MS)
-                recomputeAllChannelMatchesInternal()
+                val matchSummary = recomputeAllChannelMatchesInternal()
+                logGuide(
+                    "Matched channels: ${matchSummary.matchedChannels} of ${matchSummary.totalChannels} channels matched (${matchSummary.updatedChannels} updated)",
+                )
 
                 val combinedError = errors.takeIf { it.isNotEmpty() }?.joinToString(separator = "\n")
                 _syncStatus.update {
@@ -219,10 +293,15 @@ class GuideRepository(
                 val playlist = playlistDao.getPlaylistById(playlistId)
                     ?: return@withContext Result.failure(XmltvParseException("Playlist not found."))
                 if (playlist.effectiveEpgUrl.isBlank()) {
-                    recomputeAllChannelMatchesInternal()
+                    logGuide("Skipping guide download for playlist #${playlist.id}: no guide URL configured")
+                    val matchSummary = recomputeAllChannelMatchesInternal()
+                    logGuide(
+                        "Matched channels: ${matchSummary.matchedChannels} of ${matchSummary.totalChannels} channels matched",
+                    )
                     return@withContext Result.success(0)
                 }
 
+                logGuide("Starting guide refresh for playlist #${playlist.id}")
                 _syncStatus.update {
                     it.copy(
                         isSyncing = true,
@@ -252,7 +331,10 @@ class GuideRepository(
                         epgLastError = null,
                     )
                     guideDao.pruneExpiredProgrammes(nowMs - HOURS_RETENTION_PAST * HOUR_MS)
-                    recomputeAllChannelMatchesInternal()
+                    val matchSummary = recomputeAllChannelMatchesInternal()
+                    logGuide(
+                        "Matched channels: ${matchSummary.matchedChannels} of ${matchSummary.totalChannels} channels matched (${matchSummary.updatedChannels} updated)",
+                    )
                     _syncStatus.update {
                         it.copy(
                             isSyncing = false,
@@ -267,6 +349,7 @@ class GuideRepository(
                     }
                 }.onFailure { throwable ->
                     val message = toFriendlyError(throwable)
+                    logGuide("Guide import failed for playlist #${playlist.id}: ${sanitizeForLog(message)}")
                     playlistDao.updatePlaylistEpgStatus(
                         id = playlist.id,
                         epgLastUpdatedAt = playlist.epgLastUpdatedAt,
@@ -290,7 +373,8 @@ class GuideRepository(
     }
 
     suspend fun recomputeAllChannelMatches() = withContext(Dispatchers.IO) {
-        recomputeAllChannelMatchesInternal()
+        val summary = recomputeAllChannelMatchesInternal()
+        logGuide("Matched channels: ${summary.matchedChannels} of ${summary.totalChannels} channels matched")
     }
 
     suspend fun setManualChannelMatch(
@@ -346,10 +430,22 @@ class GuideRepository(
         matchedOnly: Boolean,
         limit: Int,
         offset: Int,
+        groupKey: String = com.example.live.data.ALL_CHANNELS_GROUP_KEY,
     ): List<ChannelEntity> = withContext(Dispatchers.IO) {
+        val favoritesOnly = groupKey == com.example.live.data.FAVORITES_GROUP_KEY
+        val groupTitle = if (
+            groupKey == com.example.live.data.ALL_CHANNELS_GROUP_KEY ||
+            favoritesOnly
+        ) {
+            null
+        } else {
+            groupKey
+        }
         channelDao.getGuideOrderedChannelsPage(
             query = query.trim(),
             matchedOnly = matchedOnly,
+            favoritesOnly = favoritesOnly,
+            groupTitle = groupTitle,
             limit = limit,
             offset = offset,
         )
@@ -358,10 +454,22 @@ class GuideRepository(
     suspend fun countGuideOrderedChannels(
         query: String,
         matchedOnly: Boolean,
+        groupKey: String = com.example.live.data.ALL_CHANNELS_GROUP_KEY,
     ): Int = withContext(Dispatchers.IO) {
+        val favoritesOnly = groupKey == com.example.live.data.FAVORITES_GROUP_KEY
+        val groupTitle = if (
+            groupKey == com.example.live.data.ALL_CHANNELS_GROUP_KEY ||
+            favoritesOnly
+        ) {
+            null
+        } else {
+            groupKey
+        }
         channelDao.countGuideOrderedChannels(
             query = query.trim(),
             matchedOnly = matchedOnly,
+            favoritesOnly = favoritesOnly,
+            groupTitle = groupTitle,
         )
     }
 
@@ -503,7 +611,7 @@ class GuideRepository(
             )
             else -> channelDao.getGuideOrderedChannelsPage(
                 query = "",
-                matchedOnly = true,
+                matchedOnly = false,
                 limit = 10,
                 offset = 0,
             )
@@ -539,6 +647,7 @@ class GuideRepository(
         val httpUrl = epgUrl.toHttpUrlOrNull()
             ?: throw XmltvParseException("Invalid TV Guide URL for ${playlist.name}.")
 
+        logGuide("Downloading guide for playlist #${playlist.id}")
         val request = Request.Builder().url(httpUrl).get().build()
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
@@ -554,12 +663,13 @@ class GuideRepository(
             val body = response.body
                 ?: throw XmltvParseException("Server returned an empty TV Guide file.")
 
-            return database.withTransaction {
+            val countingStream = CountingInputStream(body.byteStream())
+            val stats = database.withTransaction {
                 guideDao.deleteProgrammesByPlaylistId(playlist.id)
                 guideDao.deleteGuideChannelsByPlaylistId(playlist.id)
 
                 xmltvStreamParser.parse(
-                    inputStream = body.byteStream(),
+                    inputStream = countingStream,
                     playlistId = playlist.id,
                     nowMs = nowMs,
                     onChannelsBatch = { batch ->
@@ -578,12 +688,22 @@ class GuideRepository(
                     },
                 )
             }
+            logGuide(
+                "Downloaded guide for playlist #${playlist.id}: download size=${countingStream.bytesRead} bytes",
+            )
+            logGuide(
+                "Parsed guide for playlist #${playlist.id}: ${stats.channelCount} guide channels, parsed programs=${stats.programmeCount}, skipped=${stats.skippedOutOfWindowCount}",
+            )
+            return stats
         }
     }
 
-    private suspend fun recomputeAllChannelMatchesInternal() {
+    private suspend fun recomputeAllChannelMatchesInternal(): ChannelMatchSummary {
         val allGuides = guideDao.getAllGuideChannels()
         val matcher = ChannelMatcher(allGuides)
+        var totalChannels = 0
+        var matchedChannels = 0
+        var updatedChannels = 0
 
         database.withTransaction {
             var offset = 0
@@ -595,9 +715,13 @@ class GuideRepository(
                 if (batch.isEmpty()) break
 
                 for (candidate in batch) {
+                    totalChannels++
                     val resolved = matcher.resolve(candidate)
                     val targetPlaylistId = resolved?.guidePlaylistId ?: 0L
                     val targetGuideId = resolved?.guideChannelId.orEmpty()
+                    if (targetGuideId.isNotBlank()) {
+                        matchedChannels++
+                    }
                     if (candidate.matchedGuidePlaylistId != targetPlaylistId ||
                         candidate.matchedGuideChannelId != targetGuideId
                     ) {
@@ -606,11 +730,17 @@ class GuideRepository(
                             matchedGuidePlaylistId = targetPlaylistId,
                             matchedGuideChannelId = targetGuideId,
                         )
+                        updatedChannels++
                     }
                 }
                 offset += batch.size
             }
         }
+        return ChannelMatchSummary(
+            totalChannels = totalChannels,
+            matchedChannels = matchedChannels,
+            updatedChannels = updatedChannels,
+        )
     }
 
     private fun ProgrammeEntity.toDisplayProgramme(
@@ -638,12 +768,24 @@ class GuideRepository(
         )
     }
 
+    private fun logGuide(message: String) {
+        guideLogger(GUIDE_LOG_TAG, sanitizeForLog(message))
+    }
+
+    private fun sanitizeForLog(value: String): String {
+        return value
+            .replace(URL_STRIP_REGEX, "[redacted]")
+            .replace(CREDENTIAL_STRIP_REGEX, "$1[redacted]")
+            .replace(USERINFO_STRIP_REGEX, "[redacted]@")
+            .trim()
+    }
+
     private fun stripUrls(value: String): String {
-        return value.replace(URL_STRIP_REGEX, "[redacted]").trim()
+        return sanitizeForLog(value)
     }
 
     private fun toFriendlyError(t: Throwable): String {
-        return when (t) {
+        val raw = when (t) {
             is XmltvParseException -> t.message ?: "Failed to parse TV Guide XMLTV."
             is UnknownHostException -> "Could not reach TV Guide server. Check the URL and internet connection."
             is SocketTimeoutException -> "Timed out downloading TV Guide."
@@ -652,5 +794,6 @@ class GuideRepository(
             is IOException -> t.message?.takeIf { it.isNotBlank() } ?: "Network error downloading TV Guide."
             else -> t.message?.takeIf { it.isNotBlank() } ?: "Unexpected error refreshing TV Guide."
         }
+        return sanitizeForLog(raw)
     }
 }

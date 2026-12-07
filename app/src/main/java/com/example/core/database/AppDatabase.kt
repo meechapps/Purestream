@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VodLibraryEntity::class,
         ProviderVodCategoryEntity::class,
         ProviderVodItemEntity::class,
+        PlaylistGroupOverrideEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun addonDao(): AddonDao
     abstract fun vodLibraryDao(): VodLibraryDao
     abstract fun providerVodDao(): ProviderVodDao
+    abstract fun groupOverrideDao(): GroupOverrideDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -229,6 +231,46 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE channels ADD COLUMN originalGroupTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE channels ADD COLUMN isGroupHidden INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE channels SET originalGroupTitle = groupTitle WHERE originalGroupTitle = ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_channels_originalGroupTitle ON channels(originalGroupTitle)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_channels_isGroupHidden ON channels(isGroupHidden)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS playlist_group_overrides (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        playlistId INTEGER NOT NULL,
+                        originalGroupName TEXT NOT NULL,
+                        customName TEXT NOT NULL DEFAULT '',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        isNew INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(playlistId) REFERENCES playlists(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_playlist_group_overrides_playlistId_originalGroupName ON playlist_group_overrides(playlistId, originalGroupName)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_playlist_group_overrides_playlistId_sortOrder ON playlist_group_overrides(playlistId, sortOrder)",
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO playlist_group_overrides (playlistId, originalGroupName, customName, isEnabled, sortOrder, isNew)
+                    SELECT playlistId, groupTitle, '', 1, 0, 0
+                    FROM channels
+                    WHERE groupTitle != ''
+                    GROUP BY playlistId, groupTitle
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -241,6 +283,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
+                    MIGRATION_6_7,
                 )
                 .build()
         }

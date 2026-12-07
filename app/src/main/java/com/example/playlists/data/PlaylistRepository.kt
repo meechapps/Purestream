@@ -5,6 +5,7 @@ import com.example.core.database.AppDatabase
 import com.example.core.database.ChannelUserStateSnapshot
 import com.example.core.database.PlaylistEntity
 import com.example.core.database.PlaylistType
+import com.example.settings.data.GroupOverrideRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ class PlaylistRepository(
     private val okHttpClient: OkHttpClient,
     private val m3uStreamParser: M3uStreamParser,
     private val xtreamClient: XtreamClient,
+    private val groupOverrideRepository: GroupOverrideRepository? = null,
 ) {
     private val playlistDao = database.playlistDao()
     private val channelDao = database.channelDao()
@@ -279,6 +281,8 @@ class PlaylistRepository(
 
             var parseResult = M3uParseResult(channelCount = 0)
             database.withTransaction {
+                val overrideRepo = groupOverrideRepository ?: GroupOverrideRepository(database)
+                var currentOverrides = overrideRepo.getOverridesForPlaylist(playlist.id).associateBy { it.originalGroupName }
                 val preserved = channelDao.getSavedUserStatesForPlaylist(playlist.id)
                     .associateBy { it.streamUrl }
                 channelDao.deleteChannelsByPlaylistId(playlist.id)
@@ -286,7 +290,23 @@ class PlaylistRepository(
                     inputStream = body.byteStream(),
                     playlistId = playlist.id,
                 ) { batch ->
-                    channelDao.insertChannels(applyPreservedUserState(batch, preserved))
+                    val batchGroups = batch.map { it.groupTitle.ifBlank { "Uncategorized" } }.distinct()
+                    val newGroups = batchGroups.filter { !currentOverrides.containsKey(it) }
+                    if (newGroups.isNotEmpty() || currentOverrides.isEmpty()) {
+                        currentOverrides = overrideRepo.syncPlaylistGroupsOnImport(playlist.id, batchGroups)
+                    }
+                    val transformed = batch.map { channel ->
+                        val origGroup = channel.groupTitle.ifBlank { "Uncategorized" }
+                        val override = currentOverrides[origGroup]
+                        val effectiveGroupTitle = override?.customName?.takeIf { it.isNotBlank() } ?: origGroup
+                        val isGroupHidden = override?.let { !it.isEnabled } ?: false
+                        channel.copy(
+                            originalGroupTitle = origGroup,
+                            groupTitle = effectiveGroupTitle,
+                            isGroupHidden = isGroupHidden,
+                        )
+                    }
+                    channelDao.insertChannels(applyPreservedUserState(transformed, preserved))
                 }
                 val discoveredEpg = parseResult.discoveredEpgUrl.orEmpty()
                 if (discoveredEpg != playlist.autoEpgUrl) {
@@ -308,6 +328,8 @@ class PlaylistRepository(
             if (autoEpg.isNotEmpty() && autoEpg != playlist.autoEpgUrl) {
                 playlistDao.updateAutoEpgUrl(playlist.id, autoEpg)
             }
+            val overrideRepo = groupOverrideRepository ?: GroupOverrideRepository(database)
+            var currentOverrides = overrideRepo.getOverridesForPlaylist(playlist.id).associateBy { it.originalGroupName }
             val preserved = channelDao.getSavedUserStatesForPlaylist(playlist.id)
                 .associateBy { it.streamUrl }
             channelDao.deleteChannelsByPlaylistId(playlist.id)
@@ -317,7 +339,23 @@ class PlaylistRepository(
                 password = playlist.password,
                 playlistId = playlist.id,
             ) { batch ->
-                channelDao.insertChannels(applyPreservedUserState(batch, preserved))
+                val batchGroups = batch.map { it.groupTitle.ifBlank { "Uncategorized" } }.distinct()
+                val newGroups = batchGroups.filter { !currentOverrides.containsKey(it) }
+                if (newGroups.isNotEmpty() || currentOverrides.isEmpty()) {
+                    currentOverrides = overrideRepo.syncPlaylistGroupsOnImport(playlist.id, batchGroups)
+                }
+                val transformed = batch.map { channel ->
+                    val origGroup = channel.groupTitle.ifBlank { "Uncategorized" }
+                    val override = currentOverrides[origGroup]
+                    val effectiveGroupTitle = override?.customName?.takeIf { it.isNotBlank() } ?: origGroup
+                    val isGroupHidden = override?.let { !it.isEnabled } ?: false
+                    channel.copy(
+                        originalGroupTitle = origGroup,
+                        groupTitle = effectiveGroupTitle,
+                        isGroupHidden = isGroupHidden,
+                    )
+                }
+                channelDao.insertChannels(applyPreservedUserState(transformed, preserved))
             }
         }
         return count

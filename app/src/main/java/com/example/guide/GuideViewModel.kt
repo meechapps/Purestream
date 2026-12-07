@@ -1,41 +1,68 @@
 package com.example.guide
 
 import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.example.core.database.ChannelEntity
+import com.example.core.database.ChannelGroupSummary
 import com.example.core.database.GuideChannelEntity
-import com.example.guide.data.ChannelMatcher
+import com.example.core.database.PlaylistType
 import com.example.guide.data.DisplayProgramme
 import com.example.guide.data.GuideRepository
 import com.example.guide.data.GuideSyncStatus
 import com.example.guide.data.GuideWorkScheduler
+import com.example.live.data.ALL_CHANNELS_GROUP_KEY
 import com.example.live.data.ChannelRepository
+import com.example.live.data.FAVORITES_GROUP_KEY
 import com.example.settings.data.GuideSettingsRepository
+import com.example.settings.data.PlaybackSettings
+import com.example.settings.data.PlaybackSettingsRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 private const val GUIDE_CHANNELS_PAGE_SIZE = 50
+private const val GUIDE_INITIAL_MAX_PAGES = 4
 private const val HOUR_MS = 3_600_000L
 private const val HALF_HOUR_MS = 1_800_000L
 private const val TIMELINE_DURATION_HOURS = 12L
+private const val PREVIEW_DEBOUNCE_MS = 400L
 
 data class GuideUiState(
     val searchQuery: String = "",
     val matchedOnly: Boolean = false,
+    val selectedGroupKey: String = ALL_CHANNELS_GROUP_KEY,
+    val availableGroups: List<ChannelGroupSummary> = emptyList(),
     val channels: List<ChannelEntity> = emptyList(),
+    val totalChannelCount: Int = 0,
+    val favoriteCount: Int = 0,
+    val recentCount: Int = 0,
+    val initialFocusChannelId: Long? = null,
     val matchingCount: Int = 0,
     val isLoadingChannels: Boolean = false,
     val hasMoreChannels: Boolean = false,
@@ -50,13 +77,20 @@ data class GuideUiState(
     val matchCandidates: List<GuideChannelEntity> = emptyList(),
     val syncStatus: GuideSyncStatus = GuideSyncStatus(),
     val timeShiftHours: Int = 0,
+    val previewChannelId: Long? = null,
+    val isPreviewBuffering: Boolean = false,
+    val isPreviewPlaying: Boolean = false,
+    val previewError: String? = null,
 )
 
+@OptIn(UnstableApi::class)
 class GuideViewModel(
     private val appContext: Context,
     private val channelRepository: ChannelRepository,
     private val guideRepository: GuideRepository,
     private val guideSettingsRepository: GuideSettingsRepository,
+    private val okHttpClient: OkHttpClient? = null,
+    private val playbackSettingsRepository: PlaybackSettingsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -66,9 +100,17 @@ class GuideViewModel(
     )
     val uiState: StateFlow<GuideUiState> = _uiState.asStateFlow()
 
+    private val _previewPlayer = MutableStateFlow<ExoPlayer?>(null)
+    val previewPlayer: StateFlow<ExoPlayer?> = _previewPlayer.asStateFlow()
+
     private var channelLoadJob: Job? = null
     private var programmeLoadJob: Job? = null
     private var matchSearchJob: Job? = null
+    private var previewJob: Job? = null
+
+    private var activePreviewPlaylistType: String = PlaylistType.M3U.name
+    private var activePreviewStreamUrl: String = ""
+    private var hasTriedPreviewTsFallback: Boolean = false
 
     init {
         // Observe sync status
@@ -76,6 +118,50 @@ class GuideViewModel(
             guideRepository.syncStatus.collect { status ->
                 _uiState.update { it.copy(syncStatus = status) }
             }
+        }
+
+        // Observe groups for the Guide Options group picker and reset stale custom group selection
+        viewModelScope.launch {
+            channelRepository.groups.collect { groups ->
+                val currentGroup = _uiState.value.selectedGroupKey
+                val resetToAll = currentGroup != ALL_CHANNELS_GROUP_KEY &&
+                    currentGroup != FAVORITES_GROUP_KEY &&
+                    groups.none { it.groupTitle == currentGroup }
+                _uiState.update {
+                    it.copy(
+                        availableGroups = groups,
+                        selectedGroupKey = if (resetToAll) ALL_CHANNELS_GROUP_KEY else it.selectedGroupKey,
+                    )
+                }
+                if (resetToAll) {
+                    reloadChannels(resetScroll = true)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                channelRepository.favoriteCount,
+                channelRepository.recentCount,
+            ) { fav, rec -> fav to rec }.collect { (fav, rec) ->
+                _uiState.update { it.copy(favoriteCount = fav, recentCount = rec) }
+            }
+        }
+
+        // Reload Guide channels whenever playlist channels are imported, hidden/unhidden, or matched
+        viewModelScope.launch {
+            combine(
+                channelRepository.totalChannelCount,
+                channelRepository.matchedChannelCount,
+                channelRepository.groups,
+            ) { total, matched, groups ->
+                Triple(total, matched, groups)
+            }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    reloadChannels(resetScroll = _uiState.value.channels.isEmpty())
+                }
         }
 
         // Observe guide settings and refresh programmes when shift changes
@@ -115,6 +201,135 @@ class GuideViewModel(
         reloadChannels(resetScroll = true)
     }
 
+    fun turnOffMatchedOnly() {
+        if (!_uiState.value.matchedOnly) return
+        _uiState.update { it.copy(matchedOnly = false) }
+        reloadChannels(resetScroll = true)
+    }
+
+    fun resetFiltersToAll() {
+        val state = _uiState.value
+        if (!state.matchedOnly &&
+            state.selectedGroupKey == ALL_CHANNELS_GROUP_KEY &&
+            state.searchQuery.isEmpty()
+        ) {
+            return
+        }
+        _uiState.update {
+            it.copy(
+                matchedOnly = false,
+                selectedGroupKey = ALL_CHANNELS_GROUP_KEY,
+                searchQuery = "",
+            )
+        }
+        reloadChannels(resetScroll = true)
+    }
+
+    fun selectGroup(groupKey: String) {
+        if (_uiState.value.selectedGroupKey == groupKey) return
+        _uiState.update { it.copy(selectedGroupKey = groupKey) }
+        reloadChannels(resetScroll = true)
+    }
+
+    fun toggleFavorite(channelId: Long) {
+        viewModelScope.launch {
+            val nowFavorite = channelRepository.toggleFavorite(channelId)
+            val currentGroup = _uiState.value.selectedGroupKey
+            if (currentGroup == FAVORITES_GROUP_KEY && !nowFavorite) {
+                if (_uiState.value.previewChannelId == channelId) {
+                    releasePreviewPlayer()
+                }
+                reloadChannels(resetScroll = false)
+            } else {
+                _uiState.update { state ->
+                    state.copy(
+                        channels = state.channels.map { ch ->
+                            if (ch.id == channelId) ch.copy(isFavorite = nowFavorite) else ch
+                        },
+                        selectedProgrammeChannel = state.selectedProgrammeChannel?.let { ch ->
+                            if (ch.id == channelId) ch.copy(isFavorite = nowFavorite) else ch
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun onChannelActivated(
+        channel: ChannelEntity,
+        onOpenFullScreen: (Long) -> Unit,
+    ) {
+        if (_uiState.value.previewChannelId == channel.id) {
+            releasePreviewPlayer()
+            onOpenFullScreen(channel.id)
+        } else {
+            startPreviewWithDebounce(channel.id)
+        }
+    }
+
+    fun startPreviewWithDebounce(channelId: Long) {
+        previewJob?.cancel()
+        _previewPlayer.value?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        hasTriedPreviewTsFallback = false
+        activePreviewStreamUrl = ""
+        _uiState.update {
+            it.copy(
+                previewChannelId = channelId,
+                isPreviewBuffering = true,
+                isPreviewPlaying = false,
+                previewError = null,
+            )
+        }
+
+        previewJob = viewModelScope.launch {
+            delay(PREVIEW_DEBOUNCE_MS)
+            val playbackInfo = channelRepository.getPlaybackInfo(channelId)
+            if (playbackInfo == null || playbackInfo.channel.streamUrl.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isPreviewBuffering = false,
+                        isPreviewPlaying = false,
+                        previewError = "Channel unavailable",
+                    )
+                }
+                return@launch
+            }
+
+            activePreviewPlaylistType = playbackInfo.playlistType
+            activePreviewStreamUrl = playbackInfo.channel.streamUrl
+            val player = getOrCreatePreviewPlayer()
+            startPreviewStream(
+                player = player,
+                url = playbackInfo.channel.streamUrl,
+                forceTsMime = false,
+            )
+        }
+    }
+
+    fun releasePreviewPlayer() {
+        previewJob?.cancel()
+        previewJob = null
+        hasTriedPreviewTsFallback = false
+        activePreviewStreamUrl = ""
+        _previewPlayer.value?.release()
+        _previewPlayer.value = null
+        _uiState.update {
+            it.copy(
+                previewChannelId = null,
+                isPreviewBuffering = false,
+                isPreviewPlaying = false,
+                previewError = null,
+            )
+        }
+    }
+
+    fun onHostStopped() {
+        releasePreviewPlayer()
+    }
+
     fun loadMoreChannels() {
         val state = _uiState.value
         if (state.isLoadingChannels || !state.hasMoreChannels) return
@@ -128,6 +343,7 @@ class GuideViewModel(
                 matchedOnly = state.matchedOnly,
                 limit = GUIDE_CHANNELS_PAGE_SIZE,
                 offset = offset,
+                groupKey = state.selectedGroupKey,
             )
             val updatedChannels = state.channels + nextPage
             _uiState.update { current ->
@@ -252,6 +468,7 @@ class GuideViewModel(
         channelLoadJob?.cancel()
         val query = _uiState.value.searchQuery
         val matchedOnly = _uiState.value.matchedOnly
+        val groupKey = _uiState.value.selectedGroupKey
 
         _uiState.update {
             it.copy(
@@ -261,22 +478,51 @@ class GuideViewModel(
         }
 
         channelLoadJob = viewModelScope.launch {
-            val total = guideRepository.countGuideOrderedChannels(query = query, matchedOnly = matchedOnly)
-            val firstPage = guideRepository.getGuideOrderedChannelsPage(
+            val allVisibleCount = guideRepository.countGuideOrderedChannels(
+                query = "",
+                matchedOnly = false,
+                groupKey = ALL_CHANNELS_GROUP_KEY,
+            )
+            val total = guideRepository.countGuideOrderedChannels(
                 query = query,
                 matchedOnly = matchedOnly,
-                limit = GUIDE_CHANNELS_PAGE_SIZE,
-                offset = 0,
+                groupKey = groupKey,
             )
+            val lastWatched = channelRepository.getLastWatchedChannel()
+            val accumulated = mutableListOf<ChannelEntity>()
+            var hasMore = false
+
+            for (pageIndex in 0 until GUIDE_INITIAL_MAX_PAGES) {
+                val page = guideRepository.getGuideOrderedChannelsPage(
+                    query = query,
+                    matchedOnly = matchedOnly,
+                    limit = GUIDE_CHANNELS_PAGE_SIZE,
+                    offset = pageIndex * GUIDE_CHANNELS_PAGE_SIZE,
+                    groupKey = groupKey,
+                )
+                accumulated.addAll(page)
+                hasMore = page.size == GUIDE_CHANNELS_PAGE_SIZE
+                val foundLastWatched = lastWatched != null && accumulated.any { it.id == lastWatched.id }
+                if (lastWatched == null || foundLastWatched || !hasMore) {
+                    break
+                }
+            }
+
+            val initialFocusId = lastWatched?.id
+                ?.takeIf { id -> accumulated.any { it.id == id } }
+                ?: accumulated.firstOrNull()?.id
+
             _uiState.update {
                 it.copy(
-                    channels = firstPage,
+                    channels = accumulated,
+                    totalChannelCount = allVisibleCount,
+                    initialFocusChannelId = initialFocusId,
                     matchingCount = total,
                     isLoadingChannels = false,
-                    hasMoreChannels = firstPage.size == GUIDE_CHANNELS_PAGE_SIZE,
+                    hasMoreChannels = hasMore,
                 )
             }
-            loadProgrammesForChannels(firstPage)
+            loadProgrammesForChannels(accumulated)
         }
     }
 
@@ -306,6 +552,120 @@ class GuideViewModel(
         }
     }
 
+    private suspend fun getOrCreatePreviewPlayer(): ExoPlayer {
+        _previewPlayer.value?.let { return it }
+
+        val settings = playbackSettingsRepository?.getSettings() ?: PlaybackSettings()
+        val userAgent = settings.customUserAgent.ifBlank {
+            Util.getUserAgent(appContext, "PureStream")
+        }
+        val client = okHttpClient ?: OkHttpClient()
+        val dataSourceFactory = OkHttpDataSource.Factory(client)
+            .setUserAgent(userAgent)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                settings.bufferSize.minBufferMs,
+                settings.bufferSize.maxBufferMs,
+                settings.bufferSize.bufferForPlaybackMs,
+                settings.bufferSize.bufferForPlaybackAfterRebufferMs,
+            )
+            .build()
+        val extractorsFactory = DefaultExtractorsFactory()
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+
+        val player = ExoPlayer.Builder(appContext)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+
+        player.playWhenReady = true
+        player.addListener(
+            object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    _uiState.update { it.copy(isPreviewPlaying = isPlaying) }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            _uiState.update { it.copy(isPreviewBuffering = true) }
+                        }
+                        Player.STATE_READY -> {
+                            _uiState.update {
+                                it.copy(
+                                    isPreviewBuffering = false,
+                                    previewError = null,
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val isXtream = activePreviewPlaylistType == PlaylistType.XTREAM.name
+                    val tsCandidate = buildXtreamTsFallbackUrl(activePreviewStreamUrl)
+                    if (isXtream && !hasTriedPreviewTsFallback && tsCandidate != null) {
+                        hasTriedPreviewTsFallback = true
+                        startPreviewStream(
+                            player = player,
+                            url = tsCandidate,
+                            forceTsMime = true,
+                        )
+                        return
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isPreviewBuffering = false,
+                            isPreviewPlaying = false,
+                            previewError = "Preview unavailable",
+                        )
+                    }
+                }
+            },
+        )
+        _previewPlayer.value = player
+        return player
+    }
+
+    private fun startPreviewStream(
+        player: ExoPlayer,
+        url: String,
+        forceTsMime: Boolean,
+    ) {
+        val cleanPath = url.substringBefore('?')
+        val builder = MediaItem.Builder().setUri(Uri.parse(url))
+        when {
+            forceTsMime || cleanPath.endsWith(".ts", ignoreCase = true) -> {
+                builder.setMimeType(MimeTypes.VIDEO_MP2T)
+            }
+            cleanPath.endsWith(".m3u8", ignoreCase = true) -> {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                isPreviewBuffering = true,
+                previewError = null,
+            )
+        }
+        player.setMediaItem(builder.build())
+        player.prepare()
+        player.play()
+    }
+
+    private fun buildXtreamTsFallbackUrl(url: String): String? {
+        val queryPart = if ('?' in url) "?" + url.substringAfter('?') else ""
+        val pathPart = url.substringBefore('?')
+        if (!pathPart.endsWith(".m3u8", ignoreCase = true)) return null
+        return pathPart.dropLast(5) + ".ts" + queryPart
+    }
+
+    override fun onCleared() {
+        releasePreviewPlayer()
+        super.onCleared()
+    }
+
     companion object {
         fun calculateInitialTimelineStart(nowMs: Long): Long {
             // Anchor to current half hour minus 30 minutes so recent past of current show is visible
@@ -318,6 +678,8 @@ class GuideViewModel(
             channelRepository: ChannelRepository,
             guideRepository: GuideRepository,
             guideSettingsRepository: GuideSettingsRepository,
+            okHttpClient: OkHttpClient? = null,
+            playbackSettingsRepository: PlaybackSettingsRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -326,6 +688,8 @@ class GuideViewModel(
                         channelRepository = channelRepository,
                         guideRepository = guideRepository,
                         guideSettingsRepository = guideSettingsRepository,
+                        okHttpClient = okHttpClient,
+                        playbackSettingsRepository = playbackSettingsRepository,
                     )
                 }
             }
