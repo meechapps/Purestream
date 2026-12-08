@@ -122,6 +122,12 @@
     <string name="guide_last_updated">Last updated: %1$s</string>
     <string name="guide_never_updated">Guide not imported yet</string>
 
+    <string name="guide_row_size_title">Guide Row Size</string>
+    <string name="guide_row_size_subtitle">Choose the height and spacing of channels in the TV Guide.</string>
+    <string name="guide_row_size_compact">Compact (26dp)</string>
+    <string name="guide_row_size_medium">Medium (36dp)</string>
+    <string name="guide_row_size_comfortable">Comfortable (52dp)</string>
+
     <!-- Playlists Screen -->
     <string name="playlists_title">Playlists</string>
     <string name="playlists_add">Add Playlist</string>

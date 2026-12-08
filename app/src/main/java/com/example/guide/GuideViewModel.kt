@@ -77,6 +77,7 @@ data class GuideUiState(
     val matchCandidates: List<GuideChannelEntity> = emptyList(),
     val syncStatus: GuideSyncStatus = GuideSyncStatus(),
     val timeShiftHours: Int = 0,
+    val rowSize: com.example.settings.data.GuideRowSize = com.example.settings.data.GuideRowSize.COMPACT,
     val previewChannelId: Long? = null,
     val isPreviewBuffering: Boolean = false,
     val isPreviewPlaying: Boolean = false,
@@ -167,7 +168,7 @@ class GuideViewModel(
         // Observe guide settings and refresh programmes when shift changes
         viewModelScope.launch {
             guideSettingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(timeShiftHours = settings.timeShiftHours) }
+                _uiState.update { it.copy(timeShiftHours = settings.timeShiftHours, rowSize = settings.rowSize) }
                 reloadProgrammesForCurrentChannels()
             }
         }

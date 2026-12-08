@@ -18,11 +18,16 @@ import com.example.settings.data.AssistantSettingsRepository
 import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.playlists.data.BuiltInTestPlaylist
 import com.example.vod.data.ProviderVodRepository
 import com.example.vod.data.ProviderVodWorkScheduler
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -148,12 +153,25 @@ class PureStreamApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
         runCatching {
             GuideWorkScheduler.schedulePeriodicSync(this)
             ProviderVodWorkScheduler.schedulePeriodicSync(this)
+        }
+        applicationScope.launch {
+            runCatching {
+                BuiltInTestPlaylist.seedIfNeeded(
+                    context = this@PureStreamApp,
+                    playlistDao = container.database.playlistDao(),
+                    playlistRepository = container.playlistRepository,
+                    guideRepository = container.guideRepository,
+                    providerVodRepository = container.providerVodRepository,
+                )
+            }
         }
     }
 }

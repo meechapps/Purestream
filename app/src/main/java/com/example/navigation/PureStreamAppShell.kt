@@ -501,6 +501,8 @@ fun PureStreamAppShell(
                         PureStreamNavHost(
                             navController = navController,
                             appContainer = appContainer,
+                            onRequestOpenSidebar = { isImmersiveSidebarRevealed = true },
+                            isSidebarRevealed = isImmersiveSidebarRevealed,
                         )
                         BackHandler(enabled = isCurrentImmersiveOnTv && !isImmersiveSidebarRevealed) {
                             isImmersiveSidebarRevealed = true
@@ -690,6 +692,8 @@ private fun TvNavRailItem(
 private fun PureStreamNavHost(
     navController: NavHostController,
     appContainer: AppContainer,
+    onRequestOpenSidebar: () -> Unit = {},
+    isSidebarRevealed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -751,6 +755,8 @@ private fun PureStreamNavHost(
                 onNavigateToPlaylists = {
                     navController.navigate(ROUTE_PLAYLISTS)
                 },
+                onRequestOpenSidebar = onRequestOpenSidebar,
+                isSidebarRevealed = isSidebarRevealed,
             )
         }
         composable(ROUTE_VOD) {

@@ -54,6 +54,12 @@ class GuideSettingsViewModel(
         }
     }
 
+    fun setRowSize(rowSize: com.example.settings.data.GuideRowSize) {
+        viewModelScope.launch {
+            guideSettingsRepository.setRowSize(rowSize)
+        }
+    }
+
     fun refreshGuide() {
         GuideWorkScheduler.enqueueImmediateSync(appContext)
     }
