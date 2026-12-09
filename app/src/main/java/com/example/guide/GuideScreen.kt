@@ -3,6 +3,12 @@ package com.example.guide
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -80,8 +86,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -93,6 +104,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,8 +113,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.components.SidePanelGroupEntry
 import com.example.ui.components.SidePanelGroupList
@@ -170,8 +181,6 @@ fun GuideScreen(
     val restoredCellFocusRequester = remember { FocusRequester() }
     val restoredFocusKey = focusMemory.getLastFocused("guide_item")
 
-    var focusedChannelId by remember { mutableStateOf<Long?>(null) }
-    var focusedProgramme by remember { mutableStateOf<DisplayProgramme?>(null) }
     var isOptionsPanelOpen by remember { mutableStateOf(false) }
     var optionsTargetChannel by remember { mutableStateOf<ChannelEntity?>(null) }
     var timelineViewportWidthPx by remember { mutableIntStateOf(0) }
@@ -216,21 +225,20 @@ fun GuideScreen(
     }
 
     // Resolve live focused channel & programme (with clean fallbacks before first focus arrives)
-    val effectiveFocusedChannel = remember(uiState.channels, focusedChannelId, uiState.initialFocusChannelId) {
-        uiState.channels.firstOrNull { it.id == focusedChannelId }
+    val effectiveFocusedChannel = remember(uiState.channels, uiState.focusedChannelId, uiState.initialFocusChannelId) {
+        uiState.channels.firstOrNull { it.id == uiState.focusedChannelId }
             ?: uiState.channels.firstOrNull { it.id == uiState.initialFocusChannelId }
             ?: uiState.channels.firstOrNull()
     }
     val effectiveFocusedProgramme = remember(
-        focusedProgramme,
-        focusedChannelId,
+        uiState.focusedProgramme,
+        uiState.focusedChannelId,
         effectiveFocusedChannel,
         uiState.programmesByChannelId,
         uiState.currentTimeMs,
     ) {
-        val explicit = focusedProgramme
-        if (explicit != null && explicit.channelId == effectiveFocusedChannel?.id) {
-            explicit
+        if (uiState.focusedChannelId != null && uiState.focusedChannelId == effectiveFocusedChannel?.id) {
+            uiState.focusedProgramme
         } else {
             val ch = effectiveFocusedChannel
             if (ch != null) {
@@ -597,6 +605,21 @@ fun GuideScreen(
                         ) { index, channel ->
                             val programmes = uiState.programmesByChannelId[channel.id].orEmpty()
                             val isRowFocused = effectiveFocusedChannel?.id == channel.id
+                            val isPreviewingChannel = uiState.previewChannelId == channel.id
+                            val hasExplicitSelection = uiState.focusedChannelId != null
+                            val selectedChannelTarget = if (uiState.focusedChannelId == channel.id) {
+                                uiState.focusedSelectionTarget
+                            } else {
+                                null
+                            }
+                            val selectedProgrammeId = if (
+                                uiState.focusedChannelId == channel.id &&
+                                uiState.focusedSelectionTarget == GuideSelectionTarget.PROGRAMME_CELL
+                            ) {
+                                uiState.focusedProgramme?.id
+                            } else {
+                                null
+                            }
                             val isInitialRow = channel.id == initialTargetChannelId
 
                             GuideChannelRow(
@@ -611,6 +634,10 @@ fun GuideScreen(
                                 currentTimeMs = uiState.currentTimeMs,
                                 channelColumnWidth = channelColumnWidth,
                                 isRowFocused = isRowFocused,
+                                isPreviewingChannel = isPreviewingChannel,
+                                hasExplicitSelection = hasExplicitSelection,
+                                selectedChannelTarget = selectedChannelTarget,
+                                selectedProgrammeId = selectedProgrammeId,
                                 isInitialTargetRow = isInitialRow,
                                 initialTargetProgrammeId = if (isInitialRow) initialTargetProgrammeId else null,
                                 initialFocusRequester = initialCellFocusRequester,
@@ -618,8 +645,12 @@ fun GuideScreen(
                                 restoredFocusKey = restoredFocusKey,
                                 restoredFocusRequester = restoredCellFocusRequester,
                                 onProgrammeFocused = { prog, cellStartDp, cellEndDp ->
-                                    focusedChannelId = channel.id
-                                    focusedProgramme = prog
+                                    val target = if (prog != null) {
+                                        GuideSelectionTarget.PROGRAMME_CELL
+                                    } else {
+                                        GuideSelectionTarget.EMPTY_CELL
+                                    }
+                                    viewModel.onCellFocused(channel.id, prog, target)
                                     val focusKey = if (prog != null) "prog_${prog.id}" else "ch_${channel.id}"
                                     focusMemory.recordFocus("guide_item", focusKey)
 
@@ -652,15 +683,18 @@ fun GuideScreen(
                                     }
                                 },
                                 onChannelCellFocused = {
-                                    focusedChannelId = channel.id
                                     val fallbackProg = programmes.firstOrNull {
                                         uiState.currentTimeMs in it.startTimeMs until it.endTimeMs
-                                    } ?: programmes.firstOrNull()
-                                    focusedProgramme = fallbackProg
+                                    }
+                                    viewModel.onCellFocused(channel.id, fallbackProg, GuideSelectionTarget.CHANNEL_CELL)
                                     focusMemory.recordFocus("guide_item", "ch_${channel.id}")
                                 },
-                                onActivateChannel = {
-                                    viewModel.onChannelActivated(channel, onChannelClick)
+                                onActivateCell = { target ->
+                                    viewModel.onChannelActivated(
+                                        channel = channel,
+                                        onOpenFullScreen = onChannelClick,
+                                        selectionTarget = target,
+                                    )
                                 },
                                 onLongPressOrMenu = {
                                     openOptionsForChannel(channel)
@@ -982,6 +1016,22 @@ private fun GuideTopHeroSection(
                                 )
                             }
                         }
+                    } else if (focusedChannel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                            modifier = Modifier.testTag("guide_info_live_label"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.guide_info_live_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
 
@@ -1048,12 +1098,16 @@ private fun GuideTopHeroSection(
                 }
             }
 
-            val descriptionText = focusedProgramme?.description?.takeIf { it.isNotBlank() }
-                ?: if (focusedProgramme != null) {
-                    stringResource(R.string.guide_no_program_description)
-                } else {
-                    ""
+            val descriptionText = when {
+                focusedProgramme != null -> {
+                    focusedProgramme.description.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.guide_no_program_description)
                 }
+                focusedChannel != null -> {
+                    stringResource(R.string.guide_no_program_channel_hint)
+                }
+                else -> ""
+            }
             if (descriptionText.isNotEmpty()) {
                 Text(
                     text = descriptionText,
@@ -1137,6 +1191,10 @@ private fun GuideChannelRow(
     currentTimeMs: Long,
     channelColumnWidth: Dp,
     isRowFocused: Boolean,
+    isPreviewingChannel: Boolean,
+    hasExplicitSelection: Boolean,
+    selectedChannelTarget: GuideSelectionTarget?,
+    selectedProgrammeId: Long?,
     isInitialTargetRow: Boolean,
     initialTargetProgrammeId: Long?,
     initialFocusRequester: FocusRequester,
@@ -1145,13 +1203,15 @@ private fun GuideChannelRow(
     restoredFocusRequester: FocusRequester,
     onProgrammeFocused: (programme: DisplayProgramme?, cellStartDp: Float, cellEndDp: Float) -> Unit,
     onChannelCellFocused: () -> Unit,
-    onActivateChannel: () -> Unit,
+    onActivateCell: (GuideSelectionTarget) -> Unit,
     onLongPressOrMenu: () -> Unit,
 ) {
     val timelineEndMs = timelineStartMs + timelineDurationHours * 3_600_000L
     val channelShape = RoundedCornerShape(8.dp)
     val channelFocusKey = "ch_${channel.id}"
     var isChannelCellFocused by remember { mutableStateOf(false) }
+    val isChannelHighlighted = (selectedChannelTarget == GuideSelectionTarget.CHANNEL_CELL) ||
+        (!hasExplicitSelection && isChannelCellFocused)
 
     val rowHeight = rowSize.heightDp.dp
     val logoSize = when (rowSize) {
@@ -1187,24 +1247,29 @@ private fun GuideChannelRow(
                 .padding(end = 6.dp),
         ) {
             val channelContainerColor = when {
-                isChannelCellFocused -> MaterialTheme.colorScheme.primary
+                isChannelHighlighted -> MaterialTheme.colorScheme.primary
                 isRowFocused -> PureStreamThemeTokens.colors.guideAiringSurface
                 else -> MaterialTheme.colorScheme.surface
             }
-            val channelTextColor = if (isChannelCellFocused) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
+            val channelTextColor = when {
+                isChannelHighlighted -> MaterialTheme.colorScheme.onPrimary
+                isPreviewingChannel -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
             }
-            val channelNumberColor = if (isChannelCellFocused) {
+            val channelNumberColor = if (isChannelHighlighted) {
                 MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
             val channelBorderColor = when {
-                isChannelCellFocused -> MaterialTheme.colorScheme.primary
+                isChannelHighlighted -> MaterialTheme.colorScheme.primary
                 isRowFocused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            }
+            val nowPlayingAccentColor = if (isChannelHighlighted) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.primary
             }
 
             Box(
@@ -1213,7 +1278,7 @@ private fun GuideChannelRow(
                     .clip(channelShape)
                     .background(channelContainerColor)
                     .drawBehind {
-                        val strokeWidth = if (isChannelCellFocused) 2.dp.toPx() else 1.dp.toPx()
+                        val strokeWidth = if (isChannelHighlighted) 2.dp.toPx() else 1.dp.toPx()
                         drawOutline(
                             outline = channelShape.createOutline(size, layoutDirection, this),
                             color = channelBorderColor,
@@ -1244,15 +1309,30 @@ private fun GuideChannelRow(
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onActivateChannel,
+                        onClick = { onActivateCell(GuideSelectionTarget.CHANNEL_CELL) },
                         onLongClick = onLongPressOrMenu,
                     )
                     .testTag("guide_channel_cell_${channel.id}"),
             ) {
+                if (isPreviewingChannel) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(nowPlayingAccentColor)
+                            .testTag("guide_now_playing_bar_${channel.id}"),
+                    )
+                }
+
+                val horizontalPad = if (rowSize == GuideRowSize.COMPACT) 6.dp else 8.dp
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = if (rowSize == GuideRowSize.COMPACT) 6.dp else 8.dp),
+                        .padding(
+                            start = if (isPreviewingChannel) 8.dp else horizontalPad,
+                            end = if (isRowFocused) 12.dp else horizontalPad,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1269,20 +1349,32 @@ private fun GuideChannelRow(
                         modifier = Modifier.size(logoSize),
                     )
                     Spacer(modifier = Modifier.width(if (rowSize == GuideRowSize.COMPACT) 6.dp else 8.dp))
-                    Text(
-                        text = channel.name,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = channelNameTextSize),
-                        fontWeight = if (isRowFocused) FontWeight.Bold else FontWeight.Medium,
-                        color = channelTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = channelNameTextSize),
+                            fontWeight = if (isPreviewingChannel || isRowFocused) FontWeight.Bold else FontWeight.Medium,
+                            color = channelTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isPreviewingChannel) {
+                            AnimatedEqualizerIcon(
+                                color = nowPlayingAccentColor,
+                                modifier = Modifier.testTag("guide_now_playing_equalizer_${channel.id}"),
+                            )
+                        }
+                    }
                 }
 
                 // Small chartreuse arrow marker on the right edge of the focused channel row
                 if (isRowFocused) {
-                    val markerColor = if (isChannelCellFocused) {
+                    val markerColor = if (isChannelHighlighted) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.primary
@@ -1326,13 +1418,16 @@ private fun GuideChannelRow(
                     timelineEndMs = timelineEndMs,
                     dpPerMinute = dpPerMinute,
                     currentTimeMs = currentTimeMs,
+                    hasExplicitSelection = hasExplicitSelection,
+                    isEmptyCellSelected = selectedChannelTarget == GuideSelectionTarget.EMPTY_CELL,
+                    selectedProgrammeId = selectedProgrammeId,
                     isInitialTargetRow = isInitialTargetRow,
                     initialTargetProgrammeId = initialTargetProgrammeId,
                     initialFocusRequester = initialFocusRequester,
                     restoredFocusKey = restoredFocusKey,
                     restoredFocusRequester = restoredFocusRequester,
                     onProgrammeFocused = onProgrammeFocused,
-                    onActivateChannel = onActivateChannel,
+                    onActivateCell = onActivateCell,
                     onLongPressOrMenu = onLongPressOrMenu,
                 )
             }
@@ -1349,13 +1444,16 @@ private fun ProgrammesTimelineTrack(
     timelineEndMs: Long,
     dpPerMinute: Float,
     currentTimeMs: Long,
+    hasExplicitSelection: Boolean,
+    isEmptyCellSelected: Boolean,
+    selectedProgrammeId: Long?,
     isInitialTargetRow: Boolean,
     initialTargetProgrammeId: Long?,
     initialFocusRequester: FocusRequester,
     restoredFocusKey: String?,
     restoredFocusRequester: FocusRequester,
     onProgrammeFocused: (programme: DisplayProgramme?, cellStartDp: Float, cellEndDp: Float) -> Unit,
-    onActivateChannel: () -> Unit,
+    onActivateCell: (GuideSelectionTarget) -> Unit,
     onLongPressOrMenu: () -> Unit,
 ) {
     val totalMinutes = (timelineEndMs - timelineStartMs).toFloat() / MINUTE_MS
@@ -1374,14 +1472,16 @@ private fun ProgrammesTimelineTrack(
             widthDp = fullWidthDp,
             label = stringResource(R.string.guide_no_program_info),
             focusable = true,
+            isSelected = isEmptyCellSelected,
+            hasExplicitSelection = hasExplicitSelection,
             rowSize = rowSize,
             modifier = when {
                 restoredFocusKey == emptyFocusKey -> Modifier.focusRequester(restoredFocusRequester)
                 wantsInitial -> Modifier.focusRequester(initialFocusRequester)
                 else -> Modifier
-            },
+            }.testTag("guide_empty_program_cell_${channel.id}"),
             onFocused = { onProgrammeFocused(null, 0f, totalMinutes * dpPerMinute) },
-            onClick = onActivateChannel,
+            onClick = { onActivateCell(GuideSelectionTarget.EMPTY_CELL) },
             onLongPressOrMenu = onLongPressOrMenu,
         )
         return
@@ -1401,6 +1501,8 @@ private fun ProgrammesTimelineTrack(
                         widthDp = (gapMinutes * dpPerMinute).dp,
                         label = stringResource(R.string.guide_no_program_info),
                         focusable = false,
+                        isSelected = false,
+                        hasExplicitSelection = hasExplicitSelection,
                         rowSize = rowSize,
                     )
                 }
@@ -1421,6 +1523,8 @@ private fun ProgrammesTimelineTrack(
                     widthDp = cellWidthDp,
                     isAiringNow = isAiringNow,
                     isPast = isPast,
+                    isSelected = selectedProgrammeId == prog.id,
+                    hasExplicitSelection = hasExplicitSelection,
                     rowSize = rowSize,
                     modifier = when {
                         restoredFocusKey == progKey -> Modifier.focusRequester(restoredFocusRequester)
@@ -1428,7 +1532,7 @@ private fun ProgrammesTimelineTrack(
                         else -> Modifier
                     },
                     onFocused = { onProgrammeFocused(prog, startDp, endDp) },
-                    onClick = onActivateChannel,
+                    onClick = { onActivateCell(GuideSelectionTarget.PROGRAMME_CELL) },
                     onLongPressOrMenu = onLongPressOrMenu,
                 )
             }
@@ -1443,6 +1547,8 @@ private fun ProgrammesTimelineTrack(
                     widthDp = (trailingMinutes * dpPerMinute).dp,
                     label = stringResource(R.string.guide_no_program_info),
                     focusable = false,
+                    isSelected = false,
+                    hasExplicitSelection = hasExplicitSelection,
                     rowSize = rowSize,
                 )
             }
@@ -1457,6 +1563,8 @@ private fun ProgrammeCell(
     widthDp: Dp,
     isAiringNow: Boolean,
     isPast: Boolean,
+    isSelected: Boolean,
+    hasExplicitSelection: Boolean,
     rowSize: GuideRowSize,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit,
@@ -1467,25 +1575,26 @@ private fun ProgrammeCell(
     val tvFocusRegistry = LocalTvFocusRegistry.current
     val token = remember { Any() }
     var isFocused by remember { mutableStateOf(false) }
+    val isHighlighted = isSelected || (!hasExplicitSelection && isFocused)
 
     DisposableEffect(tvFocusRegistry, token) {
         onDispose { tvFocusRegistry.onItemBlurred(token) }
     }
 
     val backgroundColor = when {
-        isFocused -> MaterialTheme.colorScheme.primary
+        isHighlighted -> MaterialTheme.colorScheme.primary
         isAiringNow -> PureStreamThemeTokens.colors.guideAiringSurface
         else -> MaterialTheme.colorScheme.surface
     }
     val borderColor = when {
-        isFocused -> MaterialTheme.colorScheme.primary
+        isHighlighted -> MaterialTheme.colorScheme.primary
         isAiringNow -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
         isPast -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
     }
 
     val titleColor = when {
-        isFocused -> MaterialTheme.colorScheme.onPrimary
+        isHighlighted -> MaterialTheme.colorScheme.onPrimary
         isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -1504,11 +1613,11 @@ private fun ProgrammeCell(
             .width(widthDp)
             .fillMaxHeight()
             .padding(end = 2.dp)
-            .zIndex(if (isFocused) 1f else 0f)
+            .zIndex(if (isHighlighted || isFocused) 1f else 0f)
             .clip(cellShape)
             .background(backgroundColor)
             .drawBehind {
-                val strokeWidth = if (isFocused) 2.dp.toPx() else 1.dp.toPx()
+                val strokeWidth = if (isHighlighted || isFocused) 2.dp.toPx() else 1.dp.toPx()
                 drawOutline(
                     outline = cellShape.createOutline(size, layoutDirection, this),
                     color = borderColor,
@@ -1538,7 +1647,7 @@ private fun ProgrammeCell(
             text = programme.title,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = titleTextSize),
             fontWeight = when {
-                isFocused -> FontWeight.Bold
+                isHighlighted -> FontWeight.Bold
                 isAiringNow -> FontWeight.SemiBold
                 else -> FontWeight.Medium
             },
@@ -1556,6 +1665,8 @@ private fun EmptyProgramCell(
     widthDp: Dp,
     label: String,
     focusable: Boolean,
+    isSelected: Boolean,
+    hasExplicitSelection: Boolean,
     rowSize: GuideRowSize,
     modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
@@ -1566,23 +1677,24 @@ private fun EmptyProgramCell(
     val tvFocusRegistry = LocalTvFocusRegistry.current
     val token = remember { Any() }
     var isFocused by remember { mutableStateOf(false) }
+    val isHighlighted = isSelected || (!hasExplicitSelection && isFocused)
 
     DisposableEffect(tvFocusRegistry, token) {
         onDispose { tvFocusRegistry.onItemBlurred(token) }
     }
 
-    val backgroundColor = if (isFocused) {
+    val backgroundColor = if (isHighlighted) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
     }
-    val borderColor = if (isFocused) {
+    val borderColor = if (isHighlighted) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
     }
 
-    val textColor = if (isFocused) {
+    val textColor = if (isHighlighted) {
         MaterialTheme.colorScheme.onPrimary
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
@@ -1626,7 +1738,7 @@ private fun EmptyProgramCell(
             .clip(cellShape)
             .background(backgroundColor)
             .drawBehind {
-                val strokeWidth = if (isFocused) 2.dp.toPx() else 1.dp.toPx()
+                val strokeWidth = if (isHighlighted || isFocused) 2.dp.toPx() else 1.dp.toPx()
                 drawOutline(
                     outline = cellShape.createOutline(size, layoutDirection, this),
                     color = borderColor,
@@ -1644,6 +1756,62 @@ private fun EmptyProgramCell(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = paddingHorizontal, vertical = paddingVertical),
         )
+    }
+}
+
+@Composable
+private fun AnimatedEqualizerIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "guide_now_playing_equalizer")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 420, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "eq_bar_1",
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 340, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "eq_bar_2",
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "eq_bar_3",
+    )
+
+    val cd = stringResource(R.string.guide_info_live_label)
+    Canvas(
+        modifier = modifier
+            .size(width = 12.dp, height = 11.dp)
+            .semantics { contentDescription = cd },
+    ) {
+        val barWidth = 2.2.dp.toPx()
+        val gap = (size.width - barWidth * 3f) / 2f
+        val fractions = listOf(bar1, bar2, bar3)
+        fractions.forEachIndexed { index, fraction ->
+            val barHeight = (size.height * fraction).coerceAtLeast(2.dp.toPx())
+            val left = index * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, size.height - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            )
+        }
     }
 }
 

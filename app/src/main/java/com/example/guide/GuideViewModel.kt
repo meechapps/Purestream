@@ -53,6 +53,12 @@ private const val HALF_HOUR_MS = 1_800_000L
 private const val TIMELINE_DURATION_HOURS = 12L
 private const val PREVIEW_DEBOUNCE_MS = 400L
 
+enum class GuideSelectionTarget {
+    CHANNEL_CELL,
+    PROGRAMME_CELL,
+    EMPTY_CELL,
+}
+
 data class GuideUiState(
     val searchQuery: String = "",
     val matchedOnly: Boolean = false,
@@ -71,6 +77,9 @@ data class GuideUiState(
     val programmesByChannelId: Map<Long, List<DisplayProgramme>> = emptyMap(),
     val currentTimeMs: Long = System.currentTimeMillis(),
     val jumpToNowTrigger: Long = 0L,
+    val focusedChannelId: Long? = null,
+    val focusedProgramme: DisplayProgramme? = null,
+    val focusedSelectionTarget: GuideSelectionTarget = GuideSelectionTarget.PROGRAMME_CELL,
     val selectedProgrammeChannel: ChannelEntity? = null,
     val selectedProgramme: DisplayProgramme? = null,
     val matchTargetChannel: ChannelEntity? = null,
@@ -256,14 +265,58 @@ class GuideViewModel(
         }
     }
 
+    fun onCellFocused(
+        channelId: Long,
+        programme: DisplayProgramme?,
+        target: GuideSelectionTarget,
+    ) {
+        _uiState.update { state ->
+            if (state.focusedChannelId == channelId &&
+                state.focusedProgramme == programme &&
+                state.focusedSelectionTarget == target
+            ) {
+                state
+            } else {
+                state.copy(
+                    focusedChannelId = channelId,
+                    focusedProgramme = programme,
+                    focusedSelectionTarget = target,
+                )
+            }
+        }
+    }
+
     fun onChannelActivated(
         channel: ChannelEntity,
         onOpenFullScreen: (Long) -> Unit,
+        selectionTarget: GuideSelectionTarget = GuideSelectionTarget.CHANNEL_CELL,
     ) {
-        if (_uiState.value.previewChannelId == channel.id) {
+        val state = _uiState.value
+        if (state.previewChannelId == channel.id) {
             releasePreviewPlayer()
             onOpenFullScreen(channel.id)
         } else {
+            val nowMs = maxOf(state.currentTimeMs, System.currentTimeMillis())
+            val channelProgrammes = state.programmesByChannelId[channel.id].orEmpty()
+            val airingNow = channelProgrammes.firstOrNull {
+                nowMs in it.startTimeMs until it.endTimeMs
+            }
+            val resolvedTarget = when (selectionTarget) {
+                GuideSelectionTarget.CHANNEL_CELL -> GuideSelectionTarget.CHANNEL_CELL
+                GuideSelectionTarget.PROGRAMME_CELL -> if (airingNow != null) {
+                    GuideSelectionTarget.PROGRAMME_CELL
+                } else {
+                    GuideSelectionTarget.CHANNEL_CELL
+                }
+                GuideSelectionTarget.EMPTY_CELL -> GuideSelectionTarget.EMPTY_CELL
+            }
+            _uiState.update { current ->
+                current.copy(
+                    focusedChannelId = channel.id,
+                    focusedProgramme = airingNow,
+                    focusedSelectionTarget = resolvedTarget,
+                )
+            }
             startPreviewWithDebounce(channel.id)
         }
     }
@@ -513,14 +566,18 @@ class GuideViewModel(
                 ?.takeIf { id -> accumulated.any { it.id == id } }
                 ?: accumulated.firstOrNull()?.id
 
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val keepFocus = state.focusedChannelId != null &&
+                    accumulated.any { it.id == state.focusedChannelId }
+                state.copy(
                     channels = accumulated,
                     totalChannelCount = allVisibleCount,
                     initialFocusChannelId = initialFocusId,
                     matchingCount = total,
                     isLoadingChannels = false,
                     hasMoreChannels = hasMore,
+                    focusedChannelId = if (keepFocus) state.focusedChannelId else null,
+                    focusedProgramme = if (keepFocus) state.focusedProgramme else null,
                 )
             }
             loadProgrammesForChannels(accumulated)

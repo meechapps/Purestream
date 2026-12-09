@@ -228,6 +228,8 @@
     <string name="guide_now_badge">NOW</string>
     <string name="guide_no_program_info">No program info</string>
     <string name="guide_no_program_description">No description provided for this programme.</string>
+    <string name="guide_info_live_label">Live</string>
+    <string name="guide_no_program_channel_hint">No program info for this channel. Long-press OK to fix the guide match.</string>
     <string name="guide_watch_channel">Watch</string>
     <string name="guide_fix_match">Fix TV Guide match</string>
     <string name="guide_match_dialog_title">Match TV Guide Channel</string>
