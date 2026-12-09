@@ -139,12 +139,15 @@ object StremioJsonParser {
             val externalUrl = obj.str("externalUrl").ifBlank { null }
             val infoHash = obj.str("infoHash").ifBlank { null }
             val fileIdx = (obj["fileIdx"] as? JsonPrimitive)?.intOrNull
+            val sources = obj.strList("sources")
 
             if (url == null && externalUrl == null && infoHash == null) {
                 return@mapNotNull null
             }
 
-            val requestHeaders = parseRequestHeaders(obj["behaviorHints"] as? JsonObject)
+            val behaviorHintsObj = obj["behaviorHints"] as? JsonObject
+            val requestHeaders = parseRequestHeaders(behaviorHintsObj)
+            val filename = behaviorHintsObj?.str("filename")?.ifBlank { null }
             val subtitles = parseSubtitleArray(obj["subtitles"] as? JsonArray)
             val combinedText = "$name $title $description"
             val qualityTags = extractQualityTags(combinedText)
@@ -159,6 +162,8 @@ object StremioJsonParser {
                 externalUrl = externalUrl,
                 infoHash = infoHash,
                 fileIdx = fileIdx,
+                sources = sources,
+                filename = filename,
                 requestHeaders = requestHeaders,
                 subtitles = subtitles,
                 qualityTags = qualityTags,

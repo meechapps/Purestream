@@ -8,8 +8,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.unit.dp
 
 private val PureStreamDarkColorScheme = darkColorScheme(
@@ -83,6 +85,13 @@ data class PureStreamExtendedColors(
 )
 
 val LocalPureStreamColors = staticCompositionLocalOf { PureStreamExtendedColors() }
+val LocalSidePanelAlpha = staticCompositionLocalOf { 0.85f }
+
+fun pureStreamPanelTextShadow(): Shadow = Shadow(
+    color = Color.Black.copy(alpha = 0.78f),
+    offset = Offset(0f, 1.5f),
+    blurRadius = 4f,
+)
 
 object PureStreamThemeTokens {
     val colors: PureStreamExtendedColors

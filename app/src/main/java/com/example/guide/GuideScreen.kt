@@ -103,6 +103,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.ui.components.SidePanelGroupEntry
+import com.example.ui.components.SidePanelGroupList
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1777,13 +1779,6 @@ private fun GuideEmptyState(
     }
 }
 
-private data class GuideGroupItem(
-    val key: String,
-    val title: String,
-    val count: Int,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-)
-
 @kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun GuideTvGroupPanel(
@@ -1810,42 +1805,42 @@ private fun GuideTvGroupPanel(
         favoritesLabel,
         recentsLabel,
     ) {
-        val list = mutableListOf<GuideGroupItem>()
-        list.add(
-            GuideGroupItem(
-                key = ALL_CHANNELS_GROUP_KEY,
-                title = allChannelsLabel,
-                count = totalChannelCount,
-                icon = Icons.Outlined.LiveTv,
-            ),
-        )
-        list.add(
-            GuideGroupItem(
-                key = FAVORITES_GROUP_KEY,
-                title = favoritesLabel,
-                count = favoriteCount,
-                icon = Icons.Filled.Star,
-            ),
-        )
-        list.add(
-            GuideGroupItem(
-                key = RECENTS_GROUP_KEY,
-                title = recentsLabel,
-                count = recentCount,
-                icon = Icons.Outlined.History,
-            ),
-        )
-        availableGroups.forEach { g ->
-            list.add(
-                GuideGroupItem(
-                    key = g.groupTitle,
-                    title = g.groupTitle,
-                    count = g.channelCount,
-                    icon = Icons.Outlined.Folder,
+        buildList {
+            add(
+                SidePanelGroupEntry(
+                    key = ALL_CHANNELS_GROUP_KEY,
+                    title = allChannelsLabel,
+                    count = totalChannelCount,
+                    icon = Icons.Outlined.LiveTv,
                 ),
             )
+            add(
+                SidePanelGroupEntry(
+                    key = FAVORITES_GROUP_KEY,
+                    title = favoritesLabel,
+                    count = favoriteCount,
+                    icon = Icons.Filled.Star,
+                ),
+            )
+            add(
+                SidePanelGroupEntry(
+                    key = RECENTS_GROUP_KEY,
+                    title = recentsLabel,
+                    count = recentCount,
+                    icon = Icons.Outlined.History,
+                ),
+            )
+            availableGroups.forEach { g ->
+                add(
+                    SidePanelGroupEntry(
+                        key = g.groupTitle,
+                        title = g.groupTitle,
+                        count = g.channelCount,
+                        icon = Icons.Outlined.Folder,
+                    ),
+                )
+            }
         }
-        list
     }
 
     val requesters = remember(items) {
@@ -1868,96 +1863,20 @@ private fun GuideTvGroupPanel(
         }
     }
 
-    val panelShape = RoundedCornerShape(22.dp)
-    Surface(
-        shape = panelShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+    SidePanelGroupList(
+        groups = items,
+        activeGroupKey = selectedGroupKey,
+        rowSize = GuideRowSize.COMFORTABLE,
+        listState = listState,
+        focusRequesters = requesters,
+        onSelectGroup = onSelectGroup,
+        onDirectionRight = onClose,
+        panelShape = RoundedCornerShape(22.dp),
+        panelTestTag = "guide_group_panel",
+        itemTestTagPrefix = "guide_group_item_",
         modifier = modifier
             .width(232.dp)
-            .fillMaxHeight()
-            .focusGroup()
-            .testTag("guide_group_panel"),
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(
-                items = items,
-                key = { it.key },
-            ) { item ->
-                val isSelected = item.key == selectedGroupKey
-                val requester = requesters[item.key]
-                val itemShape = RoundedCornerShape(14.dp)
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val barWidth = 3.dp
-
-                Surface(
-                    onClick = { onSelectGroup(item.key) },
-                    shape = itemShape,
-                    color = Color.Transparent,
-                    border = null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-                        .drawBehind {
-                            if (isSelected) {
-                                drawRect(
-                                    color = primaryColor,
-                                    topLeft = androidx.compose.ui.geometry.Offset.Zero,
-                                    size = androidx.compose.ui.geometry.Size(barWidth.toPx(), size.height),
-                                )
-                            }
-                        }
-                        .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionRight) {
-                                onClose()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        .tvFocusStyle(shape = itemShape, focusLabel = "guide_group_item_${item.key}")
-                        .testTag("guide_group_item_${item.key}"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.title,
-                            tint = if (isSelected) primaryColor else MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isSelected) primaryColor else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = item.count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-        }
-    }
+            .fillMaxHeight(),
+    )
 }
 

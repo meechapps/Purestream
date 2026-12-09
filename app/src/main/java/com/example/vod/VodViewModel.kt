@@ -8,7 +8,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.addons.data.AddonRepository
 import com.example.addons.data.AddonStatusItem
 import com.example.addons.data.StremioMetaItem
+import com.example.addons.data.TorrentStreamSpec
 import com.example.core.database.VodLibraryEntity
+import com.example.streaming.StreamingServerConnectionState
+import com.example.streaming.StreamingServerRepository
+import com.example.streaming.StreamingServerRequestException
+import com.example.streaming.TorrentFileEntry
+import com.example.streaming.TorrentLaunchSessionStore
+import com.example.streaming.TorrentLaunchSpec
+import com.example.streaming.UnsupportedTorrentFilesException
 import com.example.vod.data.DiscoverCatalogChoice
 import com.example.vod.data.HomeCatalogRow
 import com.example.vod.data.ProviderVodRepository
@@ -32,6 +40,16 @@ enum class VodBrowseMode {
     DISCOVER,
     SEARCH,
 }
+
+data class MagnetDialogState(
+    val isOpen: Boolean = false,
+    val magnetInput: String = "",
+    val isInspecting: Boolean = false,
+    val parsedSpec: TorrentStreamSpec? = null,
+    val videoFiles: List<TorrentFileEntry> = emptyList(),
+    val errorMessage: String? = null,
+    val errorRawDetails: String? = null,
+)
 
 data class VodUiState(
     val hasEnabledAddons: Boolean = false,
@@ -61,18 +79,24 @@ data class VodUiState(
     val searchStatuses: List<AddonStatusItem> = emptyList(),
     val isSearching: Boolean = false,
     val hasExecutedSearch: Boolean = false,
+    val streamingServerState: StreamingServerConnectionState = StreamingServerConnectionState(),
+    val magnetDialog: MagnetDialogState = MagnetDialogState(),
 )
 
 class VodViewModel(
     private val addonRepository: AddonRepository,
     private val vodRepository: VodRepository,
     private val providerVodRepository: ProviderVodRepository? = null,
+    private val streamingServerRepository: StreamingServerRepository? = null,
+    private val torrentSessionStore: TorrentLaunchSessionStore? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalVodState())
+    private val magnetDialogState = MutableStateFlow(MagnetDialogState())
     private var homeJob: Job? = null
     private var discoverJob: Job? = null
     private var searchJob: Job? = null
+    private var magnetInspectJob: Job? = null
 
     private val builtInSetupFlow = combine(
         addonRepository.isSeedingBuiltInAddons,
@@ -109,11 +133,19 @@ class VodViewModel(
         continueWatching to myList
     }
 
+    private val streamingAndMagnetFlow = combine(
+        streamingServerRepository?.connectionState ?: flowOf(StreamingServerConnectionState()),
+        magnetDialogState,
+    ) { serverState, magnetDialog ->
+        serverState to magnetDialog
+    }
+
     val uiState: StateFlow<VodUiState> = combine(
         sourceStateFlow,
         libraryFlow,
         localState,
-    ) { sources, (continueWatching, myList), local ->
+        streamingAndMagnetFlow,
+    ) { sources, (continueWatching, myList), local, (serverState, magnetDialog) ->
         val filteredCatalogs = if (local.selectedType.isNullOrBlank()) {
             local.discoverCatalogs
         } else {
@@ -150,6 +182,8 @@ class VodViewModel(
             searchStatuses = local.searchStatuses,
             isSearching = local.isSearching,
             hasExecutedSearch = local.hasExecutedSearch,
+            streamingServerState = serverState,
+            magnetDialog = magnetDialog,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -329,6 +363,166 @@ class VodViewModel(
         providerVodRepository?.clearSyncError()
     }
 
+    fun openMagnetDialog() {
+        magnetInspectJob?.cancel()
+        magnetDialogState.value = MagnetDialogState(isOpen = true)
+    }
+
+    fun dismissMagnetDialog(removeInspectedIfUnlaunched: Boolean = true) {
+        magnetInspectJob?.cancel()
+        val parsed = magnetDialogState.value.parsedSpec
+        if (removeInspectedIfUnlaunched && parsed != null) {
+            streamingServerRepository?.removeTorrentAsync(parsed.infoHash)
+        }
+        magnetDialogState.value = MagnetDialogState(isOpen = false)
+    }
+
+    fun onMagnetInputChanged(value: String) {
+        magnetDialogState.update {
+            it.copy(
+                magnetInput = value,
+                errorMessage = null,
+                errorRawDetails = null,
+            )
+        }
+    }
+
+    fun inspectMagnetLink() {
+        val serverRepo = streamingServerRepository ?: return
+        val raw = magnetDialogState.value.magnetInput.trim()
+        if (raw.isEmpty()) {
+            magnetDialogState.update {
+                it.copy(errorMessage = "Paste a magnet:? link first.")
+            }
+            return
+        }
+        if (!serverRepo.connectionState.value.isConnected) {
+            magnetDialogState.update {
+                it.copy(errorMessage = "Set up a streaming server in Settings first.")
+            }
+            return
+        }
+
+        magnetInspectJob?.cancel()
+        magnetDialogState.update {
+            it.copy(
+                isInspecting = true,
+                parsedSpec = null,
+                videoFiles = emptyList(),
+                errorMessage = null,
+                errorRawDetails = null,
+            )
+        }
+        magnetInspectJob = viewModelScope.launch {
+            try {
+                val (spec, files) = serverRepo.inspectMagnetForVideoFiles(raw)
+                magnetDialogState.update {
+                    it.copy(
+                        isInspecting = false,
+                        parsedSpec = spec,
+                        videoFiles = files,
+                        errorMessage = null,
+                        errorRawDetails = null,
+                    )
+                }
+            } catch (err: StreamingServerRequestException) {
+                magnetDialogState.update {
+                    it.copy(
+                        isInspecting = false,
+                        errorMessage = err.summary,
+                        errorRawDetails = err.rawDetails,
+                    )
+                }
+            } catch (err: UnsupportedTorrentFilesException) {
+                magnetDialogState.update {
+                    it.copy(
+                        isInspecting = false,
+                        errorMessage = err.message ?: "No playable video files found.",
+                        errorRawDetails = err.rawDetails,
+                    )
+                }
+            } catch (t: Throwable) {
+                magnetDialogState.update {
+                    it.copy(
+                        isInspecting = false,
+                        errorMessage = t.message ?: "Unable to load magnet link.",
+                        errorRawDetails = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectMagnetVideoFile(
+        file: TorrentFileEntry,
+        onLaunchTorrentConnect: (torrentSessionId: String) -> Unit,
+    ) {
+        val spec = magnetDialogState.value.parsedSpec ?: return
+        val store = torrentSessionStore ?: return
+        val launchSpec = store.createSession { sessionId ->
+            TorrentLaunchSpec(
+                sessionId = sessionId,
+                infoHash = spec.infoHash,
+                explicitFileIdx = file.index,
+                sources = spec.sources,
+                filenameHint = file.displayName,
+                title = spec.displayName?.ifBlank { null } ?: file.displayName,
+                subtitle = file.displayName,
+                metaId = VodLibraryEntity.buildMagnetMetaId(spec.infoHash, file.index),
+                metaType = VodLibraryEntity.TYPE_TORRENT,
+                episodeId = VodLibraryEntity.buildMagnetMetaId(spec.infoHash, file.index),
+                streamName = file.displayName,
+                isMagnetLaunch = true,
+            )
+        }
+        // Do NOT remove torrent when launching Connecting to peers
+        dismissMagnetDialog(removeInspectedIfUnlaunched = false)
+        onLaunchTorrentConnect(launchSpec.sessionId)
+    }
+
+    fun onContinueWatchingEntryClick(
+        entry: VodLibraryEntity,
+        onOpenDetails: (type: String, metaId: String) -> Unit,
+        onLaunchTorrentConnect: (torrentSessionId: String) -> Unit,
+    ) {
+        val store = torrentSessionStore
+        val isMagnetEntry = entry.type == VodLibraryEntity.TYPE_TORRENT &&
+            entry.torrentInfoHash.isNotBlank() &&
+            entry.torrentFileIdx != null &&
+            store != null
+
+        if (isMagnetEntry) {
+            val sources = entry.torrentSources
+                .lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val launchSpec = store!!.createSession { sessionId ->
+                TorrentLaunchSpec(
+                    sessionId = sessionId,
+                    infoHash = entry.torrentInfoHash,
+                    explicitFileIdx = entry.torrentFileIdx,
+                    sources = sources,
+                    filenameHint = entry.torrentFilename.ifBlank { entry.lastStreamName }.ifBlank { null },
+                    title = entry.name,
+                    subtitle = entry.torrentFilename.ifBlank { entry.lastStreamName },
+                    metaId = entry.metaId,
+                    metaType = entry.type,
+                    episodeId = entry.lastEpisodeId.ifBlank { entry.metaId },
+                    episodeTitle = entry.lastEpisodeTitle,
+                    season = entry.lastSeason,
+                    episodeNumber = entry.lastEpisodeNumber,
+                    posterUrl = entry.posterUrl,
+                    streamName = entry.lastStreamName,
+                    resumePositionMs = entry.positionMs,
+                    isMagnetLaunch = true,
+                )
+            }
+            onLaunchTorrentConnect(launchSpec.sessionId)
+        } else {
+            onOpenDetails(entry.type, entry.metaId)
+        }
+    }
+
     private fun loadHomeAndDiscoverSetup(bypassCache: Boolean) {
         val filter = localState.value.sourceFilter
         homeJob?.cancel()
@@ -453,6 +647,8 @@ class VodViewModel(
             addonRepository: AddonRepository,
             vodRepository: VodRepository,
             providerVodRepository: ProviderVodRepository? = null,
+            streamingServerRepository: StreamingServerRepository? = null,
+            torrentSessionStore: TorrentLaunchSessionStore? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -460,6 +656,8 @@ class VodViewModel(
                         addonRepository = addonRepository,
                         vodRepository = vodRepository,
                         providerVodRepository = providerVodRepository,
+                        streamingServerRepository = streamingServerRepository,
+                        torrentSessionStore = torrentSessionStore,
                     )
                 }
             }

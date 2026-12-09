@@ -14,6 +14,7 @@ import com.example.live.data.ChannelRepository
 import com.example.playlists.data.M3uStreamParser
 import com.example.playlists.data.PlaylistRepository
 import com.example.playlists.data.XtreamClient
+import com.example.settings.data.AppearanceSettingsRepository
 import com.example.settings.data.AssistantSettingsRepository
 import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettingsRepository
@@ -73,8 +74,31 @@ class AppContainer(application: Application) {
         PlaybackSettingsRepository(application)
     }
 
+    val streamingServerSettingsRepository: com.example.streaming.StreamingServerSettingsRepository by lazy {
+        com.example.streaming.StreamingServerSettingsRepository(application)
+    }
+
+    val streamingServerClient: com.example.streaming.StreamingServerClient by lazy {
+        com.example.streaming.StreamingServerClient(okHttpClient)
+    }
+
+    val streamingServerRepository: com.example.streaming.StreamingServerRepository by lazy {
+        com.example.streaming.StreamingServerRepository(
+            settingsRepository = streamingServerSettingsRepository,
+            client = streamingServerClient,
+        )
+    }
+
+    val torrentLaunchSessionStore: com.example.streaming.TorrentLaunchSessionStore by lazy {
+        com.example.streaming.TorrentLaunchSessionStore()
+    }
+
     val guideSettingsRepository: GuideSettingsRepository by lazy {
         GuideSettingsRepository(application)
+    }
+
+    val appearanceSettingsRepository: AppearanceSettingsRepository by lazy {
+        AppearanceSettingsRepository(application)
     }
 
     val guideRepository: GuideRepository by lazy {

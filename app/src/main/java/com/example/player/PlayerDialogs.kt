@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -225,10 +227,10 @@ fun PlayerChannelListOverlay(
     onSelectChannel: (Long) -> Unit,
     onDismiss: () -> Unit,
     nowNextByChannelId: Map<Long, ChannelNowNext> = emptyMap(),
+    onVisibleChannelIdsChanged: (List<Long>) -> Unit = {},
 ) {
     val adaptiveInfo = LocalAdaptiveLayoutInfo.current
-    val tvModeState = LocalTvModeState.current
-    val isSidePanel = adaptiveInfo.isWideScreen || tvModeState.isTvMode
+    val isSidePanel = adaptiveInfo.isWideScreen
     val listState = rememberLazyListState()
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -242,18 +244,27 @@ fun PlayerChannelListOverlay(
             onLoadMore()
         }
     }
+    LaunchedEffect(listState, channels) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                channels.getOrNull(info.index)?.id
+            }
+        }
+            .distinctUntilChanged()
+            .collect { visibleIds ->
+                if (visibleIds.isNotEmpty()) {
+                    onVisibleChannelIdsChanged(visibleIds)
+                }
+            }
+    }
 
     if (isSidePanel) {
-        val sidePanelWidth = if (tvModeState.isTvMode) {
-            (adaptiveInfo.availableWidth * 0.36f).coerceIn(320.dp, 460.dp)
-        } else {
-            (adaptiveInfo.availableWidth * 0.38f).coerceIn(280.dp, 400.dp)
-        }
+        val sidePanelWidth = (adaptiveInfo.availableWidth * 0.38f).coerceIn(280.dp, 400.dp)
         val panelShape = RoundedCornerShape(
             topStart = 24.dp,
             bottomStart = 24.dp,
-            topEnd = if (tvModeState.isTvMode) 24.dp else 0.dp,
-            bottomEnd = if (tvModeState.isTvMode) 24.dp else 0.dp,
+            topEnd = 0.dp,
+            bottomEnd = 0.dp,
         )
         val closeFocusRequester = remember { FocusRequester() }
         val currentChannelFocusRequester = remember { FocusRequester() }
@@ -261,28 +272,9 @@ fun PlayerChannelListOverlay(
             channels.indexOfFirst { it.id == currentChannelId }
         }
 
-        if (tvModeState.isTvMode) {
-            if (currentIndex >= 0) {
-                RegisterTvInitialFocus(
-                    key = "player_channel_strip",
-                    focusRequester = currentChannelFocusRequester,
-                    label = "player_channel_${channels[currentIndex].name}",
-                )
-            } else {
-                RegisterTvInitialFocus(
-                    key = "player_channel_strip_close",
-                    focusRequester = closeFocusRequester,
-                    label = "player_channel_panel_close_button",
-                )
-            }
-        }
-
-        LaunchedEffect(channels.isNotEmpty(), currentIndex) {
-            if (currentIndex >= 0) {
+        if (currentIndex >= 0) {
+            LaunchedEffect(channels.isNotEmpty(), currentIndex) {
                 runCatching { listState.scrollToItem(currentIndex) }
-                currentChannelFocusRequester.requestFocusSafely()
-            } else {
-                closeFocusRequester.requestFocusSafely()
             }
         }
 
@@ -309,11 +301,6 @@ fun PlayerChannelListOverlay(
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(
-                        end = if (tvModeState.isTvMode) tvModeState.safeHorizontalMargin else 0.dp,
-                        top = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp,
-                        bottom = if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp,
-                    )
                     .width(sidePanelWidth)
                     .fillMaxHeight()
                     .windowInsetsPadding(

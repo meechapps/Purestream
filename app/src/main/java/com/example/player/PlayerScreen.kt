@@ -200,7 +200,9 @@ fun PlayerScreen(
 
     BackHandler {
         if (uiState.activeDialog != PlayerDialogType.NONE) {
-            viewModel.closeDialog()
+            viewModel.closeDialog(
+                hideOverlay = tvModeState.isTvMode && uiState.activeDialog == PlayerDialogType.CHANNEL_LIST,
+            )
         } else {
             onNavigateBack()
         }
@@ -225,7 +227,9 @@ fun PlayerScreen(
                 when (keyEvent.key) {
                     Key.Back, Key.Escape -> {
                         if (uiState.activeDialog != PlayerDialogType.NONE) {
-                            viewModel.closeDialog()
+                            viewModel.closeDialog(
+                                hideOverlay = tvModeState.isTvMode && uiState.activeDialog == PlayerDialogType.CHANNEL_LIST,
+                            )
                         } else {
                             onNavigateBack()
                         }
@@ -339,6 +343,8 @@ fun PlayerScreen(
                         } else if (!uiState.isOverlayVisible) {
                             if (uiState.isVod) {
                                 viewModel.seekRelative(10_000L)
+                            } else if (tvModeState.isTvMode) {
+                                viewModel.showOverlayTemporarily()
                             } else {
                                 viewModel.openDialog(PlayerDialogType.CHANNEL_LIST)
                             }
@@ -541,7 +547,7 @@ fun PlayerScreen(
 
         // Auto-hiding controls overlay
         AnimatedVisibility(
-            visible = uiState.isOverlayVisible,
+            visible = uiState.isOverlayVisible && !(tvModeState.isTvMode && uiState.activeDialog == PlayerDialogType.CHANNEL_LIST),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -561,19 +567,33 @@ fun PlayerScreen(
         }
 
         if (uiState.activeDialog == PlayerDialogType.CHANNEL_LIST) {
-            PlayerChannelListOverlay(
-                channels = uiState.groupChannels,
-                currentChannelId = uiState.channel?.id ?: -1L,
-                isLoading = uiState.isLoadingChannelList,
-                hasMore = uiState.hasMoreGroupChannels,
-                onLoadMore = viewModel::loadMoreGroupChannels,
-                onSelectChannel = { selectedId ->
-                    viewModel.closeDialog()
-                    viewModel.loadChannel(selectedId)
-                },
-                onDismiss = viewModel::closeDialog,
-                nowNextByChannelId = uiState.channelListNowNext,
-            )
+            if (tvModeState.isTvMode) {
+                PlayerTvDoubleSidePanel(
+                    uiState = uiState,
+                    onGroupFocused = viewModel::onTvPanelGroupFocused,
+                    onGroupSelected = viewModel::onTvPanelGroupSelected,
+                    onSelectChannel = viewModel::selectChannelFromPanel,
+                    onLoadMoreChannels = viewModel::loadMoreGroupChannels,
+                    onVisibleChannelIdsChanged = viewModel::loadVisibleChannelNowNext,
+                    onUserInteraction = viewModel::resetPanelAutoCloseTimer,
+                    onDismiss = { viewModel.closeDialog(hideOverlay = true) },
+                )
+            } else {
+                PlayerChannelListOverlay(
+                    channels = uiState.groupChannels,
+                    currentChannelId = uiState.channel?.id ?: -1L,
+                    isLoading = uiState.isLoadingChannelList,
+                    hasMore = uiState.hasMoreGroupChannels,
+                    onLoadMore = viewModel::loadMoreGroupChannels,
+                    onSelectChannel = { selectedId ->
+                        viewModel.closeDialog()
+                        viewModel.loadChannel(selectedId)
+                    },
+                    onDismiss = viewModel::closeDialog,
+                    nowNextByChannelId = uiState.channelListNowNext,
+                    onVisibleChannelIdsChanged = viewModel::loadVisibleChannelNowNext,
+                )
+            }
         }
     }
 

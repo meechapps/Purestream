@@ -305,9 +305,14 @@ fun AssistantSheet(
                     ),
             )
 
+            val sidePanelAlpha = if (tvModeState.isTvMode) {
+                com.example.ui.theme.LocalSidePanelAlpha.current
+            } else {
+                1f
+            }
             Surface(
                 shape = panelShape,
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = sidePanelAlpha),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                 shadowElevation = 12.dp,

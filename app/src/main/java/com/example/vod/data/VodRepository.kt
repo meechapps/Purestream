@@ -151,17 +151,45 @@ class VodRepository(
         vodLibraryDao.clearContinueWatching(VodLibraryEntity.buildMetaKey(type, metaId))
     }
 
+    suspend fun getTorrentResumePositionMs(infoHash: String, fileIdx: Int): Long {
+        val cleanHash = infoHash.trim().lowercase()
+        if (cleanHash.isEmpty() || fileIdx < 0) return 0L
+        return vodLibraryDao.getEntryByTorrent(cleanHash, fileIdx)?.positionMs ?: 0L
+    }
+
     suspend fun savePlaybackProgress(
         spec: VodPlaybackLaunchSpec,
         positionMs: Long,
         durationMs: Long,
     ) {
-        val key = VodLibraryEntity.buildMetaKey(spec.metaType, spec.metaId)
-        val existing = vodLibraryDao.getEntry(key)
+        val cleanHash = spec.torrentInfoHash?.trim()?.lowercase().orEmpty()
+        val fileIdx = spec.torrentFileIdx
+        val isTorrent = cleanHash.isNotEmpty() && fileIdx != null && fileIdx >= 0
+
+        val torrentMatched = if (isTorrent) {
+            vodLibraryDao.getEntryByTorrent(cleanHash, fileIdx!!)
+        } else {
+            null
+        }
+        val defaultKey = VodLibraryEntity.buildMetaKey(spec.metaType, spec.metaId)
+        val existingByKey = vodLibraryDao.getEntry(defaultKey)
+        val existing = existingByKey ?: torrentMatched
+        val key = existingByKey?.metaKey
+            ?: if (spec.metaType == VodLibraryEntity.TYPE_TORRENT) {
+                torrentMatched?.metaKey ?: defaultKey
+            } else {
+                defaultKey
+            }
+
         val safePosition = positionMs.coerceAtLeast(0L)
         val safeDuration = durationMs.coerceAtLeast(0L)
         val finished = safeDuration > 0L && safePosition >= (safeDuration * 0.96).toLong()
         val now = System.currentTimeMillis()
+        val encodedSources = spec.torrentSources
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString("\n")
 
         val updated = (existing ?: VodLibraryEntity(
             metaKey = key,
@@ -170,6 +198,7 @@ class VodRepository(
             name = spec.title,
             posterUrl = spec.posterUrl,
         )).copy(
+            metaKey = key,
             name = spec.title.ifBlank { existing?.name.orEmpty() },
             posterUrl = spec.posterUrl.ifBlank { existing?.posterUrl.orEmpty() },
             lastEpisodeId = spec.episodeId,
@@ -180,6 +209,18 @@ class VodRepository(
             positionMs = if (finished) 0L else safePosition,
             durationMs = if (finished) 0L else safeDuration,
             lastWatchedAt = if (finished) 0L else now,
+            torrentInfoHash = if (isTorrent) cleanHash else existing?.torrentInfoHash.orEmpty(),
+            torrentFileIdx = if (isTorrent) fileIdx else existing?.torrentFileIdx,
+            torrentSources = if (isTorrent && encodedSources.isNotEmpty()) {
+                encodedSources
+            } else {
+                existing?.torrentSources.orEmpty()
+            },
+            torrentFilename = if (isTorrent && spec.torrentFilename.isNotBlank()) {
+                spec.torrentFilename
+            } else {
+                existing?.torrentFilename.orEmpty()
+            },
         )
         vodLibraryDao.upsert(updated)
     }
@@ -671,17 +712,18 @@ class VodRepository(
                         type = type,
                         id = targetId,
                     )
+                    val sortedStreams = streams.sortedBy { it.streamSortPriority }
                     AddonStreamsGroup(
                         addonId = entity.id,
                         addonName = entity.name,
                         domain = entity.domain,
-                        streams = streams,
+                        streams = sortedStreams,
                     ) to AddonStatusItem(
                         addonId = entity.id,
                         addonName = entity.name,
                         domain = entity.domain,
                         success = true,
-                        resultCount = streams.size,
+                        resultCount = sortedStreams.size,
                     )
                 } catch (t: Throwable) {
                     val safeError = StremioUrlUtils.sanitizeErrorMessage(t, entity.domain)
@@ -720,9 +762,13 @@ class VodRepository(
             .flatten()
             .distinctBy { it.url }
 
+        val sortedAddonGroups = streamResults
+            .map { it.first }
+            .sortedBy { grp -> grp.streams.minOfOrNull { it.streamSortPriority } ?: Int.MAX_VALUE }
+
         val finalGroups = buildList {
             if (providerGroup != null) add(providerGroup)
-            addAll(streamResults.map { it.first })
+            addAll(sortedAddonGroups)
         }
 
         val finalStatuses = buildList {
@@ -811,6 +857,47 @@ class VodRepository(
                 streamName = stream.displayHeadline,
                 subtitles = mergedSubtitles,
                 resumePositionMs = resumePositionMs,
+            )
+        }
+    }
+
+    fun createTorrentPlaybackSession(
+        streamUrl: String,
+        infoHash: String,
+        fileIdx: Int,
+        sources: List<String>,
+        filename: String,
+        title: String,
+        subtitle: String,
+        metaId: String,
+        metaType: String,
+        episodeId: String,
+        episodeTitle: String,
+        season: Int?,
+        episodeNumber: Int?,
+        posterUrl: String,
+        streamName: String,
+        resumePositionMs: Long,
+    ): VodPlaybackLaunchSpec {
+        return playbackSessionStore.createSession { sessionId ->
+            VodPlaybackLaunchSpec(
+                sessionId = sessionId,
+                streamUrl = streamUrl,
+                title = title,
+                subtitle = subtitle,
+                metaId = metaId,
+                metaType = metaType,
+                episodeId = episodeId,
+                episodeTitle = episodeTitle,
+                season = season,
+                episodeNumber = episodeNumber,
+                posterUrl = posterUrl,
+                streamName = streamName,
+                resumePositionMs = resumePositionMs,
+                torrentInfoHash = infoHash.trim().lowercase(),
+                torrentFileIdx = fileIdx,
+                torrentSources = sources,
+                torrentFilename = filename,
             )
         }
     }

@@ -31,12 +31,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -52,7 +61,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +73,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -88,6 +102,8 @@ fun VodScreen(
     viewModel: VodViewModel,
     onOpenDetails: (type: String, metaId: String) -> Unit,
     onNavigateToAddons: () -> Unit,
+    onNavigateToStreamingServer: () -> Unit = {},
+    onLaunchTorrentConnect: (torrentSessionId: String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -99,6 +115,7 @@ fun VodScreen(
     val modeHomeFocusRequester = remember { FocusRequester() }
     val restoredPosterFocusRequester = remember { FocusRequester() }
     val restoredPosterKey = focusMemory.getLastFocused("vod_poster")
+    var isVodMenuExpanded by remember { mutableStateOf(false) }
 
     val isEmptyRoot = !uiState.hasEnabledAddons &&
         !uiState.hasXtreamPlaylists &&
@@ -137,6 +154,24 @@ fun VodScreen(
         }
     }
 
+    if (uiState.magnetDialog.isOpen) {
+        PlayMagnetDialog(
+            state = uiState.magnetDialog,
+            isServerConnected = uiState.streamingServerState.isConnected,
+            serverHost = uiState.streamingServerState.hostOnly,
+            onInputChanged = viewModel::onMagnetInputChanged,
+            onInspect = viewModel::inspectMagnetLink,
+            onSelectFile = { file ->
+                viewModel.selectMagnetVideoFile(file, onLaunchTorrentConnect)
+            },
+            onOpenStreamingSettings = {
+                viewModel.dismissMagnetDialog()
+                onNavigateToStreamingServer()
+            },
+            onDismiss = { viewModel.dismissMagnetDialog() },
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -149,6 +184,7 @@ fun VodScreen(
                 addonsButtonFocusRequester = emptyFocusRequester,
                 onRetryBuiltInSetup = viewModel::retryBuiltInAddonSetup,
                 onNavigateToAddons = onNavigateToAddons,
+                onOpenPlayMagnet = viewModel::openMagnetDialog,
                 modifier = Modifier.fillMaxSize(),
             )
             return@Column
@@ -253,6 +289,41 @@ fun VodScreen(
                         contentDescription = stringResource(R.string.vod_refresh),
                     )
                 }
+                Box {
+                    IconButton(
+                        onClick = { isVodMenuExpanded = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(CircleShape)
+                            .testTag("vod_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.vod_menu_description),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = isVodMenuExpanded,
+                        onDismissRequest = { isVodMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.vod_play_magnet_link)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Link,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                isVodMenuExpanded = false
+                                viewModel.openMagnetDialog()
+                            },
+                            modifier = Modifier
+                                .tvFocusStyle(RoundedCornerShape(8.dp))
+                                .testTag("vod_menu_play_magnet"),
+                        )
+                    }
+                }
             }
 
             // Source filter row (All, Addons, My Provider)
@@ -328,6 +399,13 @@ fun VodScreen(
                 restoredPosterKey = restoredPosterKey,
                 restoredPosterFocusRequester = restoredPosterFocusRequester,
                 onPosterFocused = { key -> focusMemory.recordFocus("vod_poster", key) },
+                onContinueWatchingClick = { entry ->
+                    viewModel.onContinueWatchingEntryClick(
+                        entry = entry,
+                        onOpenDetails = onOpenDetails,
+                        onLaunchTorrentConnect = onLaunchTorrentConnect,
+                    )
+                },
                 onOpenDetails = onOpenDetails,
                 onRemoveContinueWatching = viewModel::removeFromContinueWatching,
                 onNavigateToAddons = onNavigateToAddons,
@@ -402,6 +480,7 @@ private fun VodEmptyNoAddons(
     addonsButtonFocusRequester: FocusRequester,
     onRetryBuiltInSetup: () -> Unit,
     onNavigateToAddons: () -> Unit,
+    onOpenPlayMagnet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -457,6 +536,21 @@ private fun VodEmptyNoAddons(
                     Text(stringResource(R.string.player_retry))
                 }
             }
+            OutlinedButton(
+                onClick = onOpenPlayMagnet,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(RoundedCornerShape(50))
+                    .testTag("vod_empty_magnet_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Link,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.vod_play_magnet_link))
+            }
             Button(
                 onClick = onNavigateToAddons,
                 modifier = Modifier
@@ -485,6 +579,7 @@ private fun VodHomeContent(
     restoredPosterKey: String?,
     restoredPosterFocusRequester: FocusRequester,
     onPosterFocused: (String) -> Unit,
+    onContinueWatchingClick: (VodLibraryEntity) -> Unit,
     onOpenDetails: (String, String) -> Unit,
     onRemoveContinueWatching: (String, String) -> Unit,
     onNavigateToAddons: () -> Unit,
@@ -538,7 +633,7 @@ private fun VodHomeContent(
                                     Modifier
                                 },
                                 onFocused = { onPosterFocused(focusKey) },
-                                onClick = { onOpenDetails(entry.type, entry.metaId) },
+                                onClick = { onContinueWatchingClick(entry) },
                                 onRemove = { onRemoveContinueWatching(entry.type, entry.metaId) },
                             )
                         }
@@ -1299,4 +1394,271 @@ private fun VodModeChip(
             .tvFocusStyle(RoundedCornerShape(12.dp), focusLabel = testTag)
             .testTag(testTag),
     )
+}
+
+@Composable
+private fun PlayMagnetDialog(
+    state: MagnetDialogState,
+    isServerConnected: Boolean,
+    serverHost: String,
+    onInputChanged: (String) -> Unit,
+    onInspect: () -> Unit,
+    onSelectFile: (com.example.streaming.TorrentFileEntry) -> Unit,
+    onOpenStreamingSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tvModeState = LocalTvModeState.current
+    val inputFocusRequester = remember { FocusRequester() }
+    var showErrorDetails by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(tvModeState.isTvMode, state.videoFiles.isEmpty()) {
+        if (tvModeState.isTvMode && state.videoFiles.isEmpty()) {
+            inputFocusRequester.requestFocusSafely()
+        }
+    }
+
+    LaunchedEffect(state.errorRawDetails) {
+        if (state.errorRawDetails == null) {
+            showErrorDetails = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!state.isInspecting) onDismiss() },
+        title = {
+            Text(text = stringResource(R.string.vod_play_magnet_link))
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!isServerConnected) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vod_torrent_needs_setup),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            OutlinedButton(
+                                onClick = onOpenStreamingSettings,
+                                modifier = Modifier
+                                    .tvFocusStyle(RoundedCornerShape(50))
+                                    .testTag("magnet_open_settings_button"),
+                            ) {
+                                Text(stringResource(R.string.streaming_server_open_settings))
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.vod_magnet_dialog_subtitle,
+                            serverHost.ifBlank { stringResource(R.string.streaming_server_host_fallback) },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                PureStreamTextField(
+                    value = state.magnetInput,
+                    onValueChange = onInputChanged,
+                    singleLine = true,
+                    enabled = !state.isInspecting,
+                    label = { Text(stringResource(R.string.vod_magnet_input_label)) },
+                    placeholder = { Text(stringResource(R.string.vod_magnet_input_placeholder)) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onInspect() }),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = pureStreamTextFieldColors(),
+                    focusLabel = "magnet_uri_input",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocusRequester)
+                        .testTag("magnet_uri_input"),
+                )
+
+                if (state.isInspecting) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.vod_magnet_loading_files),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (!state.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = state.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    if (!state.errorRawDetails.isNullOrBlank()) {
+                        TextButton(
+                            onClick = { showErrorDetails = !showErrorDetails },
+                            modifier = Modifier.testTag("magnet_show_details_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (showErrorDetails) {
+                                    Icons.Outlined.ExpandLess
+                                } else {
+                                    Icons.Outlined.ExpandMore
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (showErrorDetails) {
+                                        R.string.assistant_error_hide_details
+                                    } else {
+                                        R.string.assistant_error_show_details
+                                    },
+                                ),
+                            )
+                        }
+                        if (showErrorDetails) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("magnet_error_details"),
+                            ) {
+                                Text(
+                                    text = state.errorRawDetails,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.videoFiles.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.vod_magnet_pick_file),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = state.videoFiles,
+                            key = { "magnet_file_${it.index}" },
+                        ) { file ->
+                            val shape = RoundedCornerShape(12.dp)
+                            Surface(
+                                onClick = { onSelectFile(file) },
+                                shape = shape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusStyle(shape, focusLabel = file.displayName)
+                                    .testTag("magnet_file_row_${file.index}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.VideoFile,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = formatByteSize(file.length),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayArrow,
+                                        contentDescription = stringResource(R.string.vod_watch_button),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (state.videoFiles.isEmpty()) {
+                Button(
+                    onClick = onInspect,
+                    enabled = !state.isInspecting && isServerConnected && state.magnetInput.isNotBlank(),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .tvFocusStyle(RoundedCornerShape(50))
+                        .testTag("magnet_inspect_button"),
+                ) {
+                    Text(stringResource(R.string.vod_magnet_load_files))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isInspecting,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(RoundedCornerShape(50))
+                    .testTag("magnet_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+private fun formatByteSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+        safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+        safe >= 1024L -> String.format(Locale.US, "%.0f KB", safe / 1024.0)
+        else -> "$safe B"
+    }
 }

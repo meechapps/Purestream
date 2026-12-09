@@ -25,10 +25,13 @@ const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PLAYLISTS = "playlists"
 const val ROUTE_GROUPS_SETTINGS = "groups_settings"
 const val ROUTE_ADDONS_SETTINGS = "addons_settings"
+const val ROUTE_STREAMING_SERVER_SETTINGS = "streaming_server_settings"
 const val ROUTE_PLAYBACK_SETTINGS = "playback_settings"
 const val ROUTE_GUIDE_SETTINGS = "guide_settings"
+const val ROUTE_APPEARANCE_SETTINGS = "appearance_settings"
 const val ROUTE_VOD_DETAILS = "vod_details/{type}/{metaId}"
 const val ROUTE_VOD_PLAYER = "vod_player/{sessionId}"
+const val ROUTE_TORRENT_CONNECT = "torrent_connect/{sessionId}"
 const val ROUTE_PLAYER = "player/{channelId}?groupKey={groupKey}"
 
 fun playerRoute(
@@ -44,6 +47,10 @@ fun vodDetailsRoute(
 fun vodPlayerRoute(
     sessionId: String,
 ): String = "vod_player/${Uri.encode(sessionId)}"
+
+fun torrentConnectRoute(
+    sessionId: String,
+): String = "torrent_connect/${Uri.encode(sessionId)}"
 
 enum class TopLevelDestination(
     val route: String,

@@ -21,8 +21,10 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeveloperMode
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
+import com.example.streaming.StreamingServerStatus
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.requestFocusSafely
@@ -59,8 +62,10 @@ fun SettingsScreen(
     onNavigateToPlaylists: () -> Unit,
     onNavigateToGroups: () -> Unit = {},
     onNavigateToAddons: () -> Unit,
+    onNavigateToStreamingServer: () -> Unit = {},
     onNavigateToPlaybackSettings: () -> Unit,
     onNavigateToGuideSettings: () -> Unit,
+    onNavigateToAppearanceSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -244,6 +249,75 @@ fun SettingsScreen(
                 }
             }
 
+            val streamingState = uiState.streamingServerState
+            val hostLabel = streamingState.hostOnly.ifBlank {
+                stringResource(R.string.streaming_server_host_fallback)
+            }
+            val streamingSummary = when (streamingState.status) {
+                StreamingServerStatus.DISABLED -> stringResource(R.string.settings_streaming_server_off)
+                StreamingServerStatus.NOT_CONFIGURED -> stringResource(R.string.settings_streaming_server_not_configured)
+                StreamingServerStatus.CHECKING -> stringResource(R.string.streaming_server_checking_host, hostLabel)
+                StreamingServerStatus.CONNECTED -> stringResource(R.string.streaming_server_connected_host, hostLabel)
+                StreamingServerStatus.ERROR -> if (streamingState.hostOnly.isNotBlank()) {
+                    stringResource(R.string.settings_streaming_server_error_host, streamingState.hostOnly)
+                } else {
+                    stringResource(R.string.settings_streaming_server_error)
+                }
+            }
+
+            Surface(
+                onClick = onNavigateToStreamingServer,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_streaming_server_item")
+                    .testTag("settings_streaming_server_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Dns,
+                        contentDescription = null,
+                        tint = if (streamingState.isConnected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.streaming_server_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = streamingSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (streamingState.isConnected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
             val bufferLabel = when (uiState.playbackSettings.bufferSize) {
                 BufferSizePreset.SMALL -> stringResource(R.string.playback_buffer_small)
                 BufferSizePreset.MEDIUM -> stringResource(R.string.playback_buffer_medium)
@@ -351,6 +425,54 @@ fun SettingsScreen(
                                 R.string.settings_guide_summary,
                                 shiftSummary,
                                 programsSummary,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onNavigateToAppearanceSettings,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_appearance_item")
+                    .testTag("settings_appearance_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Layers,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_appearance_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.settings_appearance_summary,
+                                uiState.appearanceSettings.sidePanelOpacityPercent,
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

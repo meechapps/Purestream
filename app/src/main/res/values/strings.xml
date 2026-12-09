@@ -70,6 +70,8 @@
     <string name="settings_guide_title">TV Guide</string>
     <string name="settings_guide_summary">Shift: %1$s • %2$s</string>
     <string name="settings_guide_programs_count">%1$d programmes</string>
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_summary">Side panel transparency: %1$d%%</string>
     <string name="settings_about_title">About PureStream</string>
     <string name="settings_about_subtitle">Neutral IPTV &amp; media player. Add your own playlists and Stremio addons in Settings above.</string>
 
@@ -299,8 +301,9 @@
     <string name="live_play_channel">Play channel</string>
     <string name="tv_nav_assistant">Assistant</string>
     <string name="player_channel_number_badge">Ch %1$s</string>
-    <string name="player_tv_live_hint">Up/Down: channel • Left/Right: channels • 0–9: jump • OK/Menu: controls</string>
+    <string name="player_tv_live_hint">Up/Down: channel • Left: groups and channels • 0–9: jump • OK/Menu: controls</string>
     <string name="player_tv_vod_hint">Left/Right: seek 10s • OK/Menu: controls • Play/Pause: toggle</string>
+    <string name="player_panel_groups_title">Groups</string>
 
     <!-- TV Guide Options & Preview -->
     <string name="guide_remaining_minutes">%1$d min</string>
@@ -361,4 +364,64 @@
     <string name="guide_group_all_channels">All channels</string>
     <string name="guide_group_favorites">Favorites</string>
     <string name="guide_group_recents">Recently watched</string>
+
+    <!-- Appearance Settings -->
+    <string name="appearance_settings_title">Appearance</string>
+    <string name="appearance_side_panel_transparency_title">Side panel transparency</string>
+    <string name="appearance_side_panel_transparency_subtitle">Adjust how translucent TV side panels appear over video and the guide.</string>
+    <string name="appearance_side_panel_opacity_value">%1$d%% opacity</string>
+    <string name="appearance_reset_default">Reset to 85%</string>
+    <string name="appearance_preview_label">Live preview</string>
+    <string name="appearance_preview_video_area">Video backdrop</string>
+
+    <!-- Streaming Server & Torrent Playback -->
+    <string name="streaming_server_title">Streaming server</string>
+    <string name="streaming_server_host_fallback">server</string>
+    <string name="settings_streaming_server_off">Off</string>
+    <string name="settings_streaming_server_not_configured">Not configured</string>
+    <string name="streaming_server_checking_host">Checking %1$s…</string>
+    <string name="streaming_server_connected_host">Connected to %1$s</string>
+    <string name="settings_streaming_server_error_host">Not reachable (%1$s)</string>
+    <string name="settings_streaming_server_error">Connection error</string>
+    <string name="streaming_server_enable_title">Enable external streaming server</string>
+    <string name="streaming_server_enable_subtitle">Connect to a Stremio streaming server on your network to play torrent streams and magnet links.</string>
+    <string name="streaming_server_address_title">Server address</string>
+    <string name="streaming_server_address_subtitle">Enter the address of your external Stremio streaming server (default port 11470). PureStream displays only the host outside this field.</string>
+    <string name="streaming_server_address_label">Streaming server URL</string>
+    <string name="streaming_server_address_placeholder">http://192.168.1.50:11470</string>
+    <string name="streaming_server_testing">Testing connection…</string>
+    <string name="streaming_server_test_button">Test connection</string>
+    <string name="streaming_server_version_label">Version %1$s</string>
+    <string name="streaming_server_interfaces_count">%1$d network interfaces</string>
+    <string name="streaming_server_hwaccel_count">HW accel: %1$s</string>
+    <string name="streaming_server_error_host">Could not connect to %1$s</string>
+    <string name="streaming_server_error_generic">Could not connect to streaming server</string>
+    <string name="streaming_server_footer_note">PureStream does not bundle a torrent engine or built-in sources. Your streaming server address is stored locally and is never logged or shared with the assistant.</string>
+    <string name="streaming_server_open_settings">Open Streaming server settings</string>
+
+    <string name="vod_torrent_needs_server">Needs streaming server</string>
+    <string name="vod_torrent_needs_setup">Set up a streaming server in Settings</string>
+    <string name="vod_menu_description">Movies &amp; Series menu</string>
+    <string name="vod_play_magnet_link">Play magnet link</string>
+    <string name="vod_magnet_dialog_subtitle">Paste a magnet link to list its video files via %1$s.</string>
+    <string name="vod_magnet_input_label">Magnet link</string>
+    <string name="vod_magnet_input_placeholder">magnet:?xt=urn:btih:…</string>
+    <string name="vod_magnet_loading_files">Loading video files from streaming server…</string>
+    <string name="vod_magnet_pick_file">Select a video file to play</string>
+    <string name="vod_magnet_load_files">Load files</string>
+
+    <string name="torrent_connecting_title">Connecting to peers</string>
+    <string name="torrent_stage_creating">Sending torrent to %1$s…</string>
+    <string name="torrent_stage_waiting_peers">Waiting for peers (%1$ds)…</string>
+    <string name="torrent_stage_buffering">Buffering stream…</string>
+    <string name="torrent_stage_starting_player">Starting player…</string>
+    <string name="torrent_stat_peers">Peers</string>
+    <string name="torrent_stat_speed">Speed</string>
+    <string name="torrent_stat_buffered">Buffered</string>
+    <string name="torrent_error_no_peers_title">No peers found</string>
+    <string name="torrent_error_unreachable_title">Streaming server unreachable</string>
+    <string name="torrent_error_unsupported_title">Unsupported files</string>
+    <string name="torrent_error_timeout_title">Connection timed out</string>
+    <string name="torrent_error_rejected_title">Streaming server error</string>
+    <string name="torrent_error_generic">Unable to start torrent stream.</string>
 </resources>

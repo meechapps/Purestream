@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["inMyList", "myListAddedAt"]),
         Index(value = ["lastWatchedAt"]),
+        Index(value = ["torrentInfoHash", "torrentFileIdx"]),
     ],
 )
 data class VodLibraryEntity(
@@ -29,9 +30,18 @@ data class VodLibraryEntity(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val lastWatchedAt: Long = 0L,
+    val torrentInfoHash: String = "",
+    val torrentFileIdx: Int? = null,
+    val torrentSources: String = "",
+    val torrentFilename: String = "",
 ) {
     companion object {
+        const val TYPE_TORRENT = "torrent"
+
         fun buildMetaKey(type: String, metaId: String): String =
             "${type.trim().lowercase()}:${metaId.trim()}"
+
+        fun buildMagnetMetaId(infoHash: String, fileIdx: Int): String =
+            "magnet:${infoHash.trim().lowercase()}:$fileIdx"
     }
 }

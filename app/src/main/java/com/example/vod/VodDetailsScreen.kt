@@ -91,6 +91,7 @@ fun VodDetailsScreen(
     viewModel: VodDetailsViewModel,
     onNavigateBack: () -> Unit,
     onPlaySession: (sessionId: String) -> Unit,
+    onLaunchTorrentConnect: (torrentSessionId: String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -312,8 +313,12 @@ fun VodDetailsScreen(
                 selectedEpisode = uiState.selectedEpisode,
                 groups = uiState.streamGroups,
                 statuses = uiState.streamStatuses,
+                isStreamingServerConnected = uiState.streamingServerState.isConnected,
                 onSelectDirectStream = { stream ->
                     viewModel.launchDirectStream(stream, onPlaySession)
+                },
+                onSelectTorrentStream = { stream ->
+                    viewModel.launchTorrentStream(stream, onLaunchTorrentConnect)
                 },
                 onOpenExternalStream = { externalUrl ->
                     runCatching {
@@ -714,6 +719,13 @@ private fun EpisodeRowCard(
     }
 }
 
+private data class StreamPickerRowItem(
+    val addonId: Long,
+    val addonName: String,
+    val indexInGroup: Int,
+    val stream: StremioStream,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StreamsPickerSheetContent(
@@ -721,20 +733,38 @@ private fun StreamsPickerSheetContent(
     selectedEpisode: StremioMetaVideo?,
     groups: List<AddonStreamsGroup>,
     statuses: List<AddonStatusItem>,
+    isStreamingServerConnected: Boolean,
     onSelectDirectStream: (StremioStream) -> Unit,
+    onSelectTorrentStream: (StremioStream) -> Unit,
     onOpenExternalStream: (String) -> Unit,
 ) {
     val tvModeState = LocalTvModeState.current
     val firstStreamFocusRequester = remember { FocusRequester() }
-    val firstPlayableKey = remember(groups) {
-        groups.asSequence()
-            .flatMap { grp ->
-                grp.streams.withIndex().asSequence().map { (idx, st) ->
-                    Triple(grp.addonId, idx, st)
-                }
+    val orderedRows = remember(groups) {
+        val flattened = groups.flatMap { grp ->
+            grp.streams.mapIndexed { idx, stream ->
+                StreamPickerRowItem(
+                    addonId = grp.addonId,
+                    addonName = grp.addonName,
+                    indexInGroup = idx,
+                    stream = stream,
+                )
             }
-            .firstOrNull { (_, _, st) -> st.isDirectPlayable || st.isExternalOnly }
-            ?.let { (addonId, idx, _) -> "${addonId}_$idx" }
+        }
+        val direct = flattened.filter { it.stream.isDirectPlayable }
+        val torrent = flattened.filter { it.stream.isTorrentStream }
+        val external = flattened.filter { !it.stream.isDirectPlayable && !it.stream.isTorrentStream }
+        direct + torrent + external
+    }
+    val firstPlayableKey = remember(orderedRows, isStreamingServerConnected) {
+        orderedRows
+            .firstOrNull { item ->
+                val st = item.stream
+                st.isDirectPlayable ||
+                    (st.isTorrentStream && isStreamingServerConnected) ||
+                    st.isExternalOnly
+            }
+            ?.let { item -> "${item.addonId}_${item.indexInGroup}" }
     }
 
     RegisterTvInitialFocus(
@@ -845,36 +875,100 @@ private fun StreamsPickerSheetContent(
                 .height(360.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            for (group in groups) {
-                if (group.streams.isEmpty()) continue
-                item(key = "header_${group.addonId}") {
-                    Text(
-                        text = group.addonName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+            val directItems = orderedRows.filter { it.stream.isDirectPlayable }
+            val torrentItems = orderedRows.filter { it.stream.isTorrentStream }
+            val externalItems = orderedRows.filter { !it.stream.isDirectPlayable && !it.stream.isTorrentStream }
+
+            if (directItems.isNotEmpty()) {
+                val directByAddon = directItems.groupBy { it.addonId }
+                directByAddon.forEach { (addonId, rows) ->
+                    item(key = "header_direct_$addonId") {
+                        Text(
+                            text = rows.first().addonName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    items(
+                        items = rows,
+                        key = { "stream_direct_${it.addonId}_${it.indexInGroup}" },
+                    ) { row ->
+                        val itemKey = "${row.addonId}_${row.indexInGroup}"
+                        StreamOptionRow(
+                            stream = row.stream,
+                            isStreamingServerConnected = isStreamingServerConnected,
+                            onClick = { onSelectDirectStream(row.stream) },
+                            modifier = if (itemKey == firstPlayableKey) {
+                                Modifier.focusRequester(firstStreamFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                            testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
+                        )
+                    }
                 }
-                items(
-                    items = group.streams.withIndex().toList(),
-                    key = { (idx, _) -> "stream_${group.addonId}_$idx" },
-                ) { (idx, stream) ->
-                    val itemKey = "${group.addonId}_$idx"
-                    StreamOptionRow(
-                        stream = stream,
-                        onClick = {
-                            when {
-                                stream.isDirectPlayable -> onSelectDirectStream(stream)
-                                stream.isExternalOnly -> stream.externalUrl?.let(onOpenExternalStream)
-                            }
-                        },
-                        modifier = if (itemKey == firstPlayableKey) {
-                            Modifier.focusRequester(firstStreamFocusRequester)
-                        } else {
-                            Modifier
-                        },
-                        testTag = "vod_stream_item_${group.addonId}_$idx",
-                    )
+            }
+
+            if (torrentItems.isNotEmpty()) {
+                val torrentByAddon = torrentItems.groupBy { it.addonId }
+                torrentByAddon.forEach { (addonId, rows) ->
+                    item(key = "header_torrent_$addonId") {
+                        Text(
+                            text = rows.first().addonName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    items(
+                        items = rows,
+                        key = { "stream_torrent_${it.addonId}_${it.indexInGroup}" },
+                    ) { row ->
+                        val itemKey = "${row.addonId}_${row.indexInGroup}"
+                        StreamOptionRow(
+                            stream = row.stream,
+                            isStreamingServerConnected = isStreamingServerConnected,
+                            onClick = { onSelectTorrentStream(row.stream) },
+                            modifier = if (itemKey == firstPlayableKey) {
+                                Modifier.focusRequester(firstStreamFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                            testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
+                        )
+                    }
+                }
+            }
+
+            if (externalItems.isNotEmpty()) {
+                val externalByAddon = externalItems.groupBy { it.addonId }
+                externalByAddon.forEach { (addonId, rows) ->
+                    item(key = "header_external_$addonId") {
+                        Text(
+                            text = rows.first().addonName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    items(
+                        items = rows,
+                        key = { "stream_external_${it.addonId}_${it.indexInGroup}" },
+                    ) { row ->
+                        val itemKey = "${row.addonId}_${row.indexInGroup}"
+                        StreamOptionRow(
+                            stream = row.stream,
+                            isStreamingServerConnected = isStreamingServerConnected,
+                            onClick = { row.stream.externalUrl?.let(onOpenExternalStream) },
+                            modifier = if (itemKey == firstPlayableKey) {
+                                Modifier.focusRequester(firstStreamFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                            testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
+                        )
+                    }
                 }
             }
         }
@@ -885,11 +979,15 @@ private fun StreamsPickerSheetContent(
 @Composable
 private fun StreamOptionRow(
     stream: StremioStream,
+    isStreamingServerConnected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     testTag: String,
 ) {
-    val isEnabled = stream.isDirectPlayable || stream.isExternalOnly
+    val isTorrent = stream.isTorrentStream
+    val isEnabled = stream.isDirectPlayable ||
+        (isTorrent && isStreamingServerConnected) ||
+        stream.isExternalOnly
     val shape = RoundedCornerShape(14.dp)
 
     Surface(
@@ -928,7 +1026,7 @@ private fun StreamOptionRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (stream.qualityTags.isNotEmpty() || stream.isTorrentOnly || stream.isExternalOnly) {
+                if (stream.qualityTags.isNotEmpty() || isTorrent || stream.isExternalOnly) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -946,12 +1044,33 @@ private fun StreamOptionRow(
                                 )
                             }
                         }
-                        if (stream.isTorrentOnly) {
-                            Text(
-                                text = stringResource(R.string.vod_torrent_unsupported),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                        if (isTorrent) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isStreamingServerConnected) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vod_torrent_needs_server),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isStreamingServerConnected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            if (!isStreamingServerConnected) {
+                                Text(
+                                    text = stringResource(R.string.vod_torrent_needs_setup),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         } else if (stream.isExternalOnly) {
                             Text(
                                 text = stringResource(R.string.vod_external_stream_label),
@@ -963,7 +1082,7 @@ private fun StreamOptionRow(
                 }
             }
 
-            if (stream.isDirectPlayable) {
+            if (stream.isDirectPlayable || (isTorrent && isStreamingServerConnected)) {
                 Icon(
                     imageVector = Icons.Outlined.PlayArrow,
                     contentDescription = stringResource(R.string.vod_watch_button),

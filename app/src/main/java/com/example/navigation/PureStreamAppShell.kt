@@ -110,19 +110,26 @@ import com.example.playlists.PlaylistsScreen
 import com.example.playlists.PlaylistsViewModel
 import com.example.search.SearchScreen
 import com.example.search.SearchViewModel
+import com.example.settings.AppearanceSettingsScreen
+import com.example.settings.AppearanceSettingsViewModel
 import com.example.settings.GuideSettingsScreen
 import com.example.settings.GuideSettingsViewModel
 import com.example.settings.PlaybackSettingsScreen
 import com.example.settings.PlaybackSettingsViewModel
 import com.example.settings.SettingsScreen
 import com.example.settings.SettingsViewModel
+import com.example.settings.StreamingServerSettingsScreen
+import com.example.settings.StreamingServerSettingsViewModel
+import com.example.settings.data.AppearanceSettings
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
+import com.example.ui.theme.LocalSidePanelAlpha
 import com.example.ui.theme.LocalTvFocusMemory
 import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.TvFocusMemory
 import com.example.ui.theme.TvFocusRegistry
+import com.example.ui.theme.pureStreamPanelTextShadow
 import com.example.ui.theme.rememberAdaptiveLayoutInfo
 import com.example.ui.theme.tvFocusStyle
 import com.example.vod.VodDetailsScreen
@@ -138,6 +145,9 @@ fun PureStreamAppShell(
     navController: NavHostController = rememberNavController(),
 ) {
     val tvModeState = LocalTvModeState.current
+    val appearanceSettings by appContainer.appearanceSettingsRepository.settings.collectAsStateWithLifecycle(
+        initialValue = AppearanceSettings(),
+    )
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route
@@ -266,6 +276,7 @@ fun PureStreamAppShell(
             LocalTvModeState provides resolvedTvModeState,
             LocalTvFocusMemory provides tvFocusMemory,
             LocalTvFocusRegistry provides tvFocusRegistry,
+            LocalSidePanelAlpha provides appearanceSettings.sidePanelOpacity,
         ) {
             val safeAreaModifier = if (resolvedTvModeState.isTvMode && !isPlayerRoute) {
                 Modifier
@@ -564,9 +575,10 @@ private fun TvCollapsingNavRail(
         label = "tv_collapsing_rail_width",
     )
 
+    val railAlpha = LocalSidePanelAlpha.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = railAlpha),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         modifier = Modifier
             .width(railWidth)
@@ -670,10 +682,11 @@ private fun TvNavRailItem(
                 exit = fadeOut() + shrinkHorizontally(),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val textShadow = remember { pureStreamPanelTextShadow() }
                     Spacer(modifier = Modifier.width(14.dp))
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(shadow = textShadow),
                         color = if (selected) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -765,6 +778,8 @@ private fun PureStreamNavHost(
                     addonRepository = appContainer.addonRepository,
                     vodRepository = appContainer.vodRepository,
                     providerVodRepository = appContainer.providerVodRepository,
+                    streamingServerRepository = appContainer.streamingServerRepository,
+                    torrentSessionStore = appContainer.torrentLaunchSessionStore,
                 ),
             )
             VodScreen(
@@ -774,6 +789,12 @@ private fun PureStreamNavHost(
                 },
                 onNavigateToAddons = {
                     navController.navigate(ROUTE_ADDONS_SETTINGS)
+                },
+                onNavigateToStreamingServer = {
+                    navController.navigate(ROUTE_STREAMING_SERVER_SETTINGS)
+                },
+                onLaunchTorrentConnect = { torrentSessionId ->
+                    navController.navigate(torrentConnectRoute(torrentSessionId))
                 },
             )
         }
@@ -810,6 +831,8 @@ private fun PureStreamNavHost(
                     type = type,
                     metaId = metaId,
                     vodRepository = appContainer.vodRepository,
+                    streamingServerRepository = appContainer.streamingServerRepository,
+                    torrentSessionStore = appContainer.torrentLaunchSessionStore,
                 ),
             )
             VodDetailsScreen(
@@ -817,6 +840,9 @@ private fun PureStreamNavHost(
                 onNavigateBack = { navController.popBackStack() },
                 onPlaySession = { sessionId ->
                     navController.navigate(vodPlayerRoute(sessionId))
+                },
+                onLaunchTorrentConnect = { torrentSessionId ->
+                    navController.navigate(torrentConnectRoute(torrentSessionId))
                 },
             )
         }
@@ -831,6 +857,8 @@ private fun PureStreamNavHost(
                     assistantSettingsRepository = appContainer.assistantSettingsRepository,
                     developerSettingsRepository = appContainer.developerSettingsRepository,
                     channelRepository = appContainer.channelRepository,
+                    appearanceSettingsRepository = appContainer.appearanceSettingsRepository,
+                    streamingServerRepository = appContainer.streamingServerRepository,
                     isAssistantConfigured = appContainer.isAssistantAvailable,
                 ),
             )
@@ -845,11 +873,17 @@ private fun PureStreamNavHost(
                 onNavigateToAddons = {
                     navController.navigate(ROUTE_ADDONS_SETTINGS)
                 },
+                onNavigateToStreamingServer = {
+                    navController.navigate(ROUTE_STREAMING_SERVER_SETTINGS)
+                },
                 onNavigateToPlaybackSettings = {
                     navController.navigate(ROUTE_PLAYBACK_SETTINGS)
                 },
                 onNavigateToGuideSettings = {
                     navController.navigate(ROUTE_GUIDE_SETTINGS)
+                },
+                onNavigateToAppearanceSettings = {
+                    navController.navigate(ROUTE_APPEARANCE_SETTINGS)
                 },
             )
         }
@@ -900,6 +934,17 @@ private fun PureStreamNavHost(
                 onNavigateBack = { navController.popBackStack() },
             )
         }
+        composable(ROUTE_APPEARANCE_SETTINGS) {
+            val viewModel: AppearanceSettingsViewModel = viewModel(
+                factory = AppearanceSettingsViewModel.provideFactory(
+                    appearanceSettingsRepository = appContainer.appearanceSettingsRepository,
+                ),
+            )
+            AppearanceSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
         composable(ROUTE_PLAYLISTS) {
             val viewModel: PlaylistsViewModel = viewModel(
                 factory = PlaylistsViewModel.provideFactory(
@@ -911,6 +956,43 @@ private fun PureStreamNavHost(
             PlaylistsScreen(
                 viewModel = viewModel,
                 onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(ROUTE_STREAMING_SERVER_SETTINGS) {
+            val viewModel: StreamingServerSettingsViewModel = viewModel(
+                factory = StreamingServerSettingsViewModel.provideFactory(
+                    settingsRepository = appContainer.streamingServerSettingsRepository,
+                    streamingServerRepository = appContainer.streamingServerRepository,
+                ),
+            )
+            StreamingServerSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(
+            route = ROUTE_TORRENT_CONNECT,
+            arguments = listOf(
+                navArgument("sessionId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val sessionId = Uri.decode(backStackEntry.arguments?.getString("sessionId").orEmpty())
+            val viewModel: com.example.streaming.ConnectingToPeersViewModel = viewModel(
+                factory = com.example.streaming.ConnectingToPeersViewModel.provideFactory(
+                    sessionId = sessionId,
+                    torrentSessionStore = appContainer.torrentLaunchSessionStore,
+                    streamingServerRepository = appContainer.streamingServerRepository,
+                    vodRepository = appContainer.vodRepository,
+                ),
+            )
+            com.example.streaming.ConnectingToPeersScreen(
+                viewModel = viewModel,
+                onReadyToPlay = { vodSessionId ->
+                    navController.navigate(vodPlayerRoute(vodSessionId)) {
+                        popUpTo(ROUTE_TORRENT_CONNECT) { inclusive = true }
+                    }
+                },
+                onCancel = { navController.popBackStack() },
             )
         }
         composable(
@@ -931,6 +1013,7 @@ private fun PureStreamNavHost(
                     guideSettingsRepository = appContainer.guideSettingsRepository,
                     vodPlaybackSessionStore = appContainer.vodPlaybackSessionStore,
                     vodRepository = appContainer.vodRepository,
+                    streamingServerRepository = appContainer.streamingServerRepository,
                 ),
             )
             PlayerScreen(

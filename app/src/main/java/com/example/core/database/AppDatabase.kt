@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProviderVodItemEntity::class,
         PlaylistGroupOverrideEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -271,6 +271,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN torrentInfoHash TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN torrentFileIdx INTEGER")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN torrentSources TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN torrentFilename TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_vod_library_torrentInfoHash_torrentFileIdx ON vod_library(torrentInfoHash, torrentFileIdx)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -284,6 +296,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                 .build()
         }

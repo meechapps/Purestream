@@ -97,6 +97,164 @@ data class StremioSubtitleTrack(
     val label: String = "",
 )
 
+data class TorrentStreamSpec(
+    val infoHash: String,
+    val fileIdx: Int? = null,
+    val sources: List<String> = emptyList(),
+    val displayName: String? = null,
+)
+
+object MagnetUriParser {
+    private val HEX_HASH_REGEX = Regex("^[0-9a-fA-F]{40}$")
+    private val BASE32_HASH_REGEX = Regex("^[A-Z2-7]{32}$", RegexOption.IGNORE_CASE)
+    private val BEP53_SO_REGEX = Regex("(?:^|[?&])so=(\\d+)(?:&|$|#)", RegexOption.IGNORE_CASE)
+    private val PATH_HEX_HASH_REGEX = Regex("\\b([0-9a-fA-F]{40})\\b")
+
+    fun normalizeInfoHash(raw: String?): String? {
+        val cleaned = raw?.trim()?.removePrefix("urn:btih:")?.removePrefix("URN:BTIH:")?.trim().orEmpty()
+        if (cleaned.isEmpty()) return null
+        if (HEX_HASH_REGEX.matches(cleaned)) {
+            return cleaned.lowercase()
+        }
+        if (BASE32_HASH_REGEX.matches(cleaned)) {
+            val bytes = decodeBase32(cleaned.uppercase()) ?: return null
+            if (bytes.size != 20) return null
+            return bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        }
+        return null
+    }
+
+    fun isMagnetUri(url: String?): Boolean =
+        url?.trim()?.startsWith("magnet:", ignoreCase = true) == true
+
+    fun hasBep53SelectOnly(url: String?): Boolean {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val query = raw.substringAfter('?', "").substringBefore('#')
+        if (query.isEmpty()) return false
+        return BEP53_SO_REGEX.containsMatchIn("?$query")
+    }
+
+    fun extractBep53FileIdx(url: String?): Int? {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val query = raw.substringAfter('?', "").substringBefore('#')
+        if (query.isEmpty()) return null
+        return BEP53_SO_REGEX.find("?$query")?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    fun parseMagnet(uri: String): TorrentStreamSpec? {
+        val trimmed = uri.trim()
+        if (!isMagnetUri(trimmed)) return null
+        val query = trimmed.substringAfter('?', "")
+        if (query.isEmpty()) return null
+
+        var infoHash: String? = null
+        var fileIdx: Int? = null
+        var displayName: String? = null
+        val trackers = linkedSetOf<String>()
+
+        for (pair in query.split('&')) {
+            if (pair.isBlank()) continue
+            val eq = pair.indexOf('=')
+            val key = (if (eq >= 0) pair.substring(0, eq) else pair).trim().lowercase()
+            val rawVal = if (eq >= 0) pair.substring(eq + 1) else ""
+            val decoded = runCatching {
+                java.net.URLDecoder.decode(rawVal, "UTF-8")
+            }.getOrDefault(rawVal).trim()
+
+            when (key) {
+                "xt" -> {
+                    val candidate = normalizeInfoHash(decoded)
+                    if (candidate != null && infoHash == null) {
+                        infoHash = candidate
+                    }
+                }
+                "tr" -> {
+                    if (decoded.isNotEmpty()) {
+                        trackers.add("tracker:$decoded")
+                    }
+                }
+                "dn" -> {
+                    if (decoded.isNotEmpty() && displayName == null) {
+                        displayName = decoded
+                    }
+                }
+                "so" -> {
+                    val idx = decoded.toIntOrNull()
+                    if (idx != null && idx >= 0 && fileIdx == null) {
+                        fileIdx = idx
+                    }
+                }
+            }
+        }
+
+        val resolvedHash = infoHash ?: return null
+        return TorrentStreamSpec(
+            infoHash = resolvedHash,
+            fileIdx = fileIdx,
+            sources = trackers.toList(),
+            displayName = displayName,
+        )
+    }
+
+    fun parseStreamTorrentSpec(
+        infoHash: String?,
+        fileIdx: Int?,
+        url: String?,
+        sources: List<String>,
+        filename: String?,
+    ): TorrentStreamSpec? {
+        val magnetSpec = if (isMagnetUri(url)) parseMagnet(url.orEmpty()) else null
+        val bep53Idx = extractBep53FileIdx(url)
+        val urlEmbeddedHash = if (bep53Idx != null && magnetSpec == null && !url.isNullOrBlank()) {
+            PATH_HEX_HASH_REGEX.find(url)?.groupValues?.getOrNull(1)?.lowercase()
+        } else {
+            null
+        }
+        val normalizedHash = normalizeInfoHash(infoHash)
+            ?: magnetSpec?.infoHash
+            ?: urlEmbeddedHash
+            ?: return null
+
+        val mergedSources = buildList {
+            addAll(sources.filter { it.isNotBlank() })
+            if (magnetSpec != null) {
+                for (src in magnetSpec.sources) {
+                    if (src !in this) add(src)
+                }
+            }
+        }
+
+        return TorrentStreamSpec(
+            infoHash = normalizedHash,
+            fileIdx = fileIdx ?: magnetSpec?.fileIdx ?: bep53Idx,
+            sources = mergedSources,
+            displayName = filename?.takeIf { it.isNotBlank() } ?: magnetSpec?.displayName,
+        )
+    }
+
+    private fun decodeBase32(input: String): ByteArray? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val out = ByteArray((input.length * 5) / 8)
+        var buffer = 0
+        var bitsLeft = 0
+        var count = 0
+        for (ch in input) {
+            val valIdx = alphabet.indexOf(ch)
+            if (valIdx < 0) return null
+            buffer = (buffer shl 5) or valIdx
+            bitsLeft += 5
+            if (bitsLeft >= 8) {
+                if (count >= out.size) return null
+                out[count++] = ((buffer shr (bitsLeft - 8)) and 0xFF).toByte()
+                bitsLeft -= 8
+            }
+        }
+        return if (count == out.size) out else null
+    }
+}
+
 data class StremioStream(
     val addonId: Long = 0L,
     val addonName: String = "",
@@ -107,18 +265,45 @@ data class StremioStream(
     val externalUrl: String? = null,
     val infoHash: String? = null,
     val fileIdx: Int? = null,
+    val sources: List<String> = emptyList(),
+    val filename: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val subtitles: List<StremioSubtitleTrack> = emptyList(),
     val qualityTags: List<String> = emptyList(),
 ) {
+    val isTorrentStream: Boolean
+        get() = !infoHash.isNullOrBlank() ||
+            MagnetUriParser.isMagnetUri(url) ||
+            MagnetUriParser.hasBep53SelectOnly(url)
+
+    val torrentSpec: TorrentStreamSpec?
+        get() = if (isTorrentStream) {
+            MagnetUriParser.parseStreamTorrentSpec(
+                infoHash = infoHash,
+                fileIdx = fileIdx,
+                url = url,
+                sources = sources,
+                filename = filename,
+            )
+        } else {
+            null
+        }
+
     val isDirectPlayable: Boolean
-        get() = !url.isNullOrBlank()
+        get() = !url.isNullOrBlank() && !isTorrentStream
 
     val isExternalOnly: Boolean
-        get() = url.isNullOrBlank() && !externalUrl.isNullOrBlank()
+        get() = !isDirectPlayable && !isTorrentStream && !externalUrl.isNullOrBlank()
 
     val isTorrentOnly: Boolean
-        get() = url.isNullOrBlank() && externalUrl.isNullOrBlank() && !infoHash.isNullOrBlank()
+        get() = isTorrentStream
+
+    val streamSortPriority: Int
+        get() = when {
+            isDirectPlayable -> 0
+            isTorrentStream -> 1
+            else -> 2
+        }
 
     val displayHeadline: String
         get() = listOf(name, title).firstOrNull { it.isNotBlank() } ?: addonName.ifBlank { "Stream" }
@@ -168,7 +353,7 @@ data class RegisteredAddon(
     val manifest: StremioManifest,
 )
 
-private val URL_REDACT_REGEX = Regex("(?:https?|stremio)://\\S+", RegexOption.IGNORE_CASE)
+private val URL_REDACT_REGEX = Regex("(?:https?|stremio)://\\S+|magnet:\\?\\S+", RegexOption.IGNORE_CASE)
 
 object StremioUrlUtils {
     fun normalizeManifestUrl(rawInput: String): String {

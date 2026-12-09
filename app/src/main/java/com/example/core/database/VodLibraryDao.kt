@@ -27,6 +27,16 @@ interface VodLibraryDao {
     @Query("SELECT * FROM vod_library WHERE metaKey = :metaKey LIMIT 1")
     suspend fun getEntry(metaKey: String): VodLibraryEntity?
 
+    @Query(
+        """
+        SELECT * FROM vod_library
+        WHERE torrentInfoHash = :infoHash AND torrentFileIdx = :fileIdx
+        ORDER BY lastWatchedAt DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun getEntryByTorrent(infoHash: String, fileIdx: Int): VodLibraryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: VodLibraryEntity)
 

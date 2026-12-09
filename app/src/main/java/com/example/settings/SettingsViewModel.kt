@@ -9,6 +9,8 @@ import com.example.addons.data.AddonRepository
 import com.example.guide.data.GuideRepository
 import com.example.live.data.ChannelRepository
 import com.example.playlists.data.PlaylistRepository
+import com.example.settings.data.AppearanceSettings
+import com.example.settings.data.AppearanceSettingsRepository
 import com.example.settings.data.AssistantSettings
 import com.example.settings.data.AssistantSettingsRepository
 import com.example.settings.data.DeveloperSettings
@@ -17,9 +19,12 @@ import com.example.settings.data.GuideSettings
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettings
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.streaming.StreamingServerConnectionState
+import com.example.streaming.StreamingServerRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -29,10 +34,12 @@ data class SettingsUiState(
     val playbackSettings: PlaybackSettings = PlaybackSettings(),
     val guideSettings: GuideSettings = GuideSettings(),
     val guideProgrammeCount: Int = 0,
+    val appearanceSettings: AppearanceSettings = AppearanceSettings(),
     val assistantSettings: AssistantSettings = AssistantSettings(),
     val developerSettings: DeveloperSettings = DeveloperSettings(),
     val hiddenChannelCount: Int = 0,
     val isAssistantConfigured: Boolean = true,
+    val streamingServerState: StreamingServerConnectionState = StreamingServerConnectionState(),
 )
 
 class SettingsViewModel(
@@ -44,6 +51,8 @@ class SettingsViewModel(
     private val assistantSettingsRepository: AssistantSettingsRepository,
     private val developerSettingsRepository: DeveloperSettingsRepository? = null,
     private val channelRepository: ChannelRepository? = null,
+    private val appearanceSettingsRepository: AppearanceSettingsRepository? = null,
+    private val streamingServerRepository: StreamingServerRepository? = null,
     private val isAssistantConfigured: Boolean = true,
 ) : ViewModel() {
 
@@ -51,31 +60,38 @@ class SettingsViewModel(
         playlistRepository.playlistCount,
         addonRepository.addonCount,
         guideRepository.totalProgrammeCount,
-        channelRepository?.hiddenChannelCount ?: kotlinx.coroutines.flow.flowOf(0),
+        channelRepository?.hiddenChannelCount ?: flowOf(0),
     ) { playlistCount, addonCount, guideProgrammeCount, hiddenChannelCount ->
         CoreCountsSnapshot(playlistCount, addonCount, guideProgrammeCount, hiddenChannelCount)
     }
 
-    private val developerFlow = developerSettingsRepository?.settings
-        ?: kotlinx.coroutines.flow.flowOf(DeveloperSettings())
+    private val extraSettingsFlow = combine(
+        developerSettingsRepository?.settings ?: flowOf(DeveloperSettings()),
+        appearanceSettingsRepository?.settings ?: flowOf(AppearanceSettings()),
+        streamingServerRepository?.connectionState ?: flowOf(StreamingServerConnectionState()),
+    ) { developerSettings, appearanceSettings, streamingServerState ->
+        Triple(developerSettings, appearanceSettings, streamingServerState)
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         coreCountsFlow,
         playbackSettingsRepository.settings,
         guideSettingsRepository.settings,
         assistantSettingsRepository.settings,
-        developerFlow,
-    ) { counts, playbackSettings, guideSettings, assistantSettings, developerSettings ->
+        extraSettingsFlow,
+    ) { counts, playbackSettings, guideSettings, assistantSettings, (developerSettings, appearanceSettings, streamingServerState) ->
         SettingsUiState(
             playlistCount = counts.playlistCount,
             addonCount = counts.addonCount,
             playbackSettings = playbackSettings,
             guideSettings = guideSettings,
             guideProgrammeCount = counts.guideProgrammeCount,
+            appearanceSettings = appearanceSettings,
             assistantSettings = assistantSettings,
             developerSettings = developerSettings,
             hiddenChannelCount = counts.hiddenChannelCount,
             isAssistantConfigured = isAssistantConfigured,
+            streamingServerState = streamingServerState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -118,6 +134,8 @@ class SettingsViewModel(
             assistantSettingsRepository: AssistantSettingsRepository,
             developerSettingsRepository: DeveloperSettingsRepository? = null,
             channelRepository: ChannelRepository? = null,
+            appearanceSettingsRepository: AppearanceSettingsRepository? = null,
+            streamingServerRepository: StreamingServerRepository? = null,
             isAssistantConfigured: Boolean = true,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
@@ -131,6 +149,8 @@ class SettingsViewModel(
                         assistantSettingsRepository = assistantSettingsRepository,
                         developerSettingsRepository = developerSettingsRepository,
                         channelRepository = channelRepository,
+                        appearanceSettingsRepository = appearanceSettingsRepository,
+                        streamingServerRepository = streamingServerRepository,
                         isAssistantConfigured = isAssistantConfigured,
                     )
                 }

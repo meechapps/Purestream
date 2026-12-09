@@ -25,13 +25,17 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.core.database.ChannelEntity
+import com.example.core.database.ChannelGroupSummary
 import com.example.core.database.PlaylistType
 import com.example.guide.data.ChannelNowNext
 import com.example.guide.data.GuideRepository
+import com.example.live.data.ALL_CHANNELS_GROUP_KEY
 import com.example.live.data.ChannelRepository
+import com.example.settings.data.GuideRowSize
 import com.example.settings.data.GuideSettingsRepository
 import com.example.settings.data.PlaybackSettings
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.streaming.StreamingServerRepository
 import com.example.vod.data.VodPlaybackLaunchSpec
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
@@ -41,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -50,8 +55,12 @@ import okhttp3.OkHttpClient
 import kotlin.jvm.Volatile
 
 private const val OVERLAY_AUTO_HIDE_MS = 4500L
+private const val PANEL_AUTO_CLOSE_MS = 10_000L
+private const val GROUP_SWITCH_DEBOUNCE_MS = 250L
+private const val NOW_NEXT_VISIBLE_CACHE_TTL_MS = 60_000L
 private const val MAX_NETWORK_RETRIES = 3
 private const val CHANNEL_LIST_PAGE_SIZE = 100
+private const val MAX_INITIAL_TARGET_PAGES = 40
 
 enum class VideoAspectMode(val resizeMode: Int) {
     FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT),
@@ -101,6 +110,13 @@ data class PlayerUiState(
     val nowNext: ChannelNowNext? = null,
     val channelNumberInput: String = "",
     val currentTimeMs: Long = System.currentTimeMillis(),
+    val rowSize: GuideRowSize = GuideRowSize.COMPACT,
+    val availableGroups: List<ChannelGroupSummary> = emptyList(),
+    val totalChannelCount: Int = 0,
+    val favoriteCount: Int = 0,
+    val recentCount: Int = 0,
+    val browsedGroupKey: String = "",
+    val highlightedGroupKey: String = "",
 )
 
 @OptIn(UnstableApi::class)
@@ -116,12 +132,15 @@ class PlayerViewModel(
     private val guideSettingsRepository: GuideSettingsRepository,
     private val vodPlaybackSessionStore: VodPlaybackSessionStore? = null,
     private val vodRepository: VodRepository? = null,
+    private val streamingServerRepository: StreamingServerRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
             isVod = !initialVodSessionId.isNullOrBlank(),
-            groupKey = initialGroupKey,
+            groupKey = initialGroupKey.ifBlank { ALL_CHANNELS_GROUP_KEY },
+            browsedGroupKey = initialGroupKey.ifBlank { ALL_CHANNELS_GROUP_KEY },
+            highlightedGroupKey = initialGroupKey.ifBlank { ALL_CHANNELS_GROUP_KEY },
         ),
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -133,17 +152,22 @@ class PlayerViewModel(
 
     private var currentChannelId: Long = initialChannelId ?: -1L
     private var currentVodSpec: VodPlaybackLaunchSpec? = null
+    private var lastRemovedTorrentSessionKey: String? = null
     private var hasAppliedInitialVodSeek: Boolean = false
     private var currentPlaylistType: String = PlaylistType.M3U.name
     private var currentStreamUrl: String = ""
     private var hasTriedTsFallback: Boolean = false
     private var autoRetryCount: Int = 0
     private var autoHideJob: Job? = null
+    private var panelAutoCloseJob: Job? = null
+    private var groupDebounceJob: Job? = null
+    private var visibleNowNextJob: Job? = null
     private var retryJob: Job? = null
     private var channelObserverJob: Job? = null
     private var channelListJob: Job? = null
     private var vodProgressJob: Job? = null
     private var digitJumpJob: Job? = null
+    private val nowNextFetchedAtMs = HashMap<Long, Long>()
 
     init {
         val settings: PlaybackSettings = kotlinx.coroutines.runBlocking {
@@ -271,12 +295,49 @@ class PlayerViewModel(
                     }
                 }
         }
+
+        viewModelScope.launch {
+            combine(
+                channelRepository.groups,
+                channelRepository.totalChannelCount,
+                channelRepository.favoriteCount,
+                channelRepository.recentCount,
+                guideSettingsRepository.settings.map { it.rowSize }.distinctUntilChanged(),
+            ) { groups, totalCount, favCount, recentCount, rowSize ->
+                GroupMetaSnapshot(
+                    groups = groups,
+                    totalChannelCount = totalCount,
+                    favoriteCount = favCount,
+                    recentCount = recentCount,
+                    rowSize = rowSize,
+                )
+            }.collect { snap ->
+                _uiState.update {
+                    it.copy(
+                        availableGroups = snap.groups,
+                        totalChannelCount = snap.totalChannelCount,
+                        favoriteCount = snap.favoriteCount,
+                        recentCount = snap.recentCount,
+                        rowSize = snap.rowSize,
+                    )
+                }
+            }
+        }
     }
+
+    private data class GroupMetaSnapshot(
+        val groups: List<ChannelGroupSummary>,
+        val totalChannelCount: Int,
+        val favoriteCount: Int,
+        val recentCount: Int,
+        val rowSize: GuideRowSize,
+    )
 
     fun loadVodSession(sessionId: String) {
         retryJob?.cancel()
         channelObserverJob?.cancel()
         digitJumpJob?.cancel()
+        removeActiveTorrentIfNeeded()
         val spec = vodPlaybackSessionStore?.getSession(sessionId)
         if (spec == null) {
             _uiState.update {
@@ -314,6 +375,7 @@ class PlayerViewModel(
         retryJob?.cancel()
         vodProgressJob?.cancel()
         digitJumpJob?.cancel()
+        removeActiveTorrentIfNeeded()
         currentVodSpec = null
         activeVodHeaders = emptyMap()
         currentChannelId = channelId
@@ -478,20 +540,134 @@ class PlayerViewModel(
 
     fun openDialog(type: PlayerDialogType) {
         autoHideJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isOverlayVisible = true,
-                activeDialog = type,
-            )
-        }
-        if (type == PlayerDialogType.CHANNEL_LIST && _uiState.value.groupChannels.isEmpty()) {
-            loadInitialGroupChannels()
+        if (type == PlayerDialogType.CHANNEL_LIST) {
+            val activeGroup = _uiState.value.groupKey.ifBlank { ALL_CHANNELS_GROUP_KEY }
+            _uiState.update {
+                it.copy(
+                    isOverlayVisible = true,
+                    activeDialog = type,
+                    browsedGroupKey = activeGroup,
+                    highlightedGroupKey = activeGroup,
+                )
+            }
+            loadChannelsForGroupKey(groupKey = activeGroup, ensureChannelId = currentChannelId, preloadNowNext = false)
+            resetPanelAutoCloseTimer()
+        } else {
+            panelAutoCloseJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isOverlayVisible = true,
+                    activeDialog = type,
+                )
+            }
         }
     }
 
-    fun closeDialog() {
-        _uiState.update { it.copy(activeDialog = PlayerDialogType.NONE) }
-        resetAutoHideTimer()
+    fun closeDialog(hideOverlay: Boolean = false) {
+        panelAutoCloseJob?.cancel()
+        groupDebounceJob?.cancel()
+        visibleNowNextJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeDialog = PlayerDialogType.NONE,
+                isOverlayVisible = if (hideOverlay) false else it.isOverlayVisible,
+            )
+        }
+        if (!hideOverlay) {
+            resetAutoHideTimer()
+        }
+    }
+
+    fun resetPanelAutoCloseTimer() {
+        panelAutoCloseJob?.cancel()
+        if (_uiState.value.activeDialog != PlayerDialogType.CHANNEL_LIST) return
+        panelAutoCloseJob = viewModelScope.launch {
+            delay(PANEL_AUTO_CLOSE_MS)
+            if (_uiState.value.activeDialog == PlayerDialogType.CHANNEL_LIST) {
+                closeDialog(hideOverlay = true)
+            }
+        }
+    }
+
+    fun onTvPanelGroupFocused(groupKey: String) {
+        resetPanelAutoCloseTimer()
+        _uiState.update { it.copy(highlightedGroupKey = groupKey) }
+        if (groupKey == _uiState.value.browsedGroupKey) {
+            groupDebounceJob?.cancel()
+            return
+        }
+        groupDebounceJob?.cancel()
+        groupDebounceJob = viewModelScope.launch {
+            delay(GROUP_SWITCH_DEBOUNCE_MS)
+            switchBrowsedGroup(groupKey)
+        }
+    }
+
+    fun onTvPanelGroupSelected(groupKey: String) {
+        resetPanelAutoCloseTimer()
+        groupDebounceJob?.cancel()
+        _uiState.update { it.copy(highlightedGroupKey = groupKey) }
+        if (_uiState.value.browsedGroupKey != groupKey) {
+            switchBrowsedGroup(groupKey)
+        }
+    }
+
+    private fun switchBrowsedGroup(groupKey: String) {
+        _uiState.update {
+            it.copy(
+                browsedGroupKey = groupKey,
+                highlightedGroupKey = groupKey,
+            )
+        }
+        loadChannelsForGroupKey(
+            groupKey = groupKey,
+            ensureChannelId = if (groupKey == _uiState.value.groupKey) currentChannelId else null,
+            preloadNowNext = false,
+        )
+    }
+
+    fun selectChannelFromPanel(channelId: Long) {
+        val chosenGroupKey = _uiState.value.browsedGroupKey.ifBlank { _uiState.value.groupKey }
+        _uiState.update { it.copy(groupKey = chosenGroupKey) }
+        closeDialog(hideOverlay = true)
+        if (channelId != currentChannelId) {
+            loadChannel(channelId)
+        }
+    }
+
+    fun loadVisibleChannelNowNext(visibleChannelIds: List<Long>) {
+        if (visibleChannelIds.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val loadedById = _uiState.value.groupChannels.associateBy { it.id }
+        val toFetch = visibleChannelIds
+            .distinct()
+            .mapNotNull { id -> loadedById[id] }
+            .filter { ch ->
+                val lastFetched = nowNextFetchedAtMs[ch.id] ?: 0L
+                nowMs - lastFetched >= NOW_NEXT_VISIBLE_CACHE_TTL_MS
+            }
+        if (toFetch.isEmpty()) return
+
+        visibleNowNextJob?.cancel()
+        visibleNowNextJob = viewModelScope.launch {
+            val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
+            val fetched = runCatching {
+                guideRepository.getNowNextForChannels(
+                    channels = toFetch,
+                    nowMs = nowMs,
+                    timeShiftHours = shiftHours,
+                )
+            }.getOrDefault(emptyMap())
+            toFetch.forEach { ch -> nowNextFetchedAtMs[ch.id] = nowMs }
+            if (fetched.isNotEmpty()) {
+                _uiState.update { current ->
+                    current.copy(
+                        channelListNowNext = current.channelListNowNext + fetched,
+                        currentTimeMs = nowMs,
+                    )
+                }
+            }
+        }
     }
 
     fun selectAspectMode(mode: VideoAspectMode) {
@@ -529,29 +705,26 @@ class PlayerViewModel(
     fun loadMoreGroupChannels() {
         val state = _uiState.value
         if (state.isLoadingChannelList || !state.hasMoreGroupChannels) return
+        val targetGroupKey = state.browsedGroupKey.ifBlank { state.groupKey }
         val offset = state.groupChannels.size
         _uiState.update { it.copy(isLoadingChannelList = true) }
         channelListJob = viewModelScope.launch {
             val nextPage = channelRepository.getChannelsPageForGroupKey(
-                groupKey = state.groupKey,
+                groupKey = targetGroupKey,
                 query = "",
                 limit = CHANNEL_LIST_PAGE_SIZE,
                 offset = offset,
             )
-            val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
-            val pageNowNext = runCatching {
-                guideRepository.getNowNextForChannels(
-                    channels = nextPage,
-                    timeShiftHours = shiftHours,
-                )
-            }.getOrDefault(emptyMap())
             _uiState.update { current ->
-                current.copy(
-                    groupChannels = current.groupChannels + nextPage,
-                    channelListNowNext = current.channelListNowNext + pageNowNext,
-                    isLoadingChannelList = false,
-                    hasMoreGroupChannels = nextPage.size == CHANNEL_LIST_PAGE_SIZE,
-                )
+                if (current.browsedGroupKey.ifBlank { current.groupKey } != targetGroupKey) {
+                    current
+                } else {
+                    current.copy(
+                        groupChannels = current.groupChannels + nextPage,
+                        isLoadingChannelList = false,
+                        hasMoreGroupChannels = nextPage.size == CHANNEL_LIST_PAGE_SIZE,
+                    )
+                }
             }
         }
     }
@@ -603,31 +776,58 @@ class PlayerViewModel(
         }
     }
 
-    private fun loadInitialGroupChannels() {
-        val groupKey = _uiState.value.groupKey
+    private fun loadChannelsForGroupKey(
+        groupKey: String,
+        ensureChannelId: Long?,
+        preloadNowNext: Boolean = false,
+    ) {
         channelListJob?.cancel()
+        visibleNowNextJob?.cancel()
         _uiState.update { it.copy(isLoadingChannelList = true) }
         channelListJob = viewModelScope.launch {
-            val page = channelRepository.getChannelsPageForGroupKey(
-                groupKey = groupKey,
-                query = "",
-                limit = CHANNEL_LIST_PAGE_SIZE,
-                offset = 0,
-            )
-            val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
-            val pageNowNext = runCatching {
-                guideRepository.getNowNextForChannels(
-                    channels = page,
-                    timeShiftHours = shiftHours,
+            val accumulated = mutableListOf<ChannelEntity>()
+            var offset = 0
+            var pageCount = 0
+            var hasMore = false
+            do {
+                val page = channelRepository.getChannelsPageForGroupKey(
+                    groupKey = groupKey,
+                    query = "",
+                    limit = CHANNEL_LIST_PAGE_SIZE,
+                    offset = offset,
                 )
-            }.getOrDefault(emptyMap())
+                accumulated.addAll(page)
+                hasMore = page.size == CHANNEL_LIST_PAGE_SIZE
+                offset += page.size
+                pageCount++
+                val foundTarget = ensureChannelId != null &&
+                    ensureChannelId > 0L &&
+                    accumulated.any { it.id == ensureChannelId }
+            } while (hasMore && ensureChannelId != null && ensureChannelId > 0L && !foundTarget && pageCount < MAX_INITIAL_TARGET_PAGES)
+
+            val nowNext = if (preloadNowNext && accumulated.isNotEmpty()) {
+                val shiftHours = guideSettingsRepository.getSettings().timeShiftHours
+                runCatching {
+                    guideRepository.getNowNextForChannels(
+                        channels = accumulated.take(30),
+                        timeShiftHours = shiftHours,
+                    )
+                }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+
             _uiState.update {
-                it.copy(
-                    groupChannels = page,
-                    channelListNowNext = pageNowNext,
-                    isLoadingChannelList = false,
-                    hasMoreGroupChannels = page.size == CHANNEL_LIST_PAGE_SIZE,
-                )
+                if (it.browsedGroupKey.ifBlank { it.groupKey } != groupKey) {
+                    it
+                } else {
+                    it.copy(
+                        groupChannels = accumulated,
+                        channelListNowNext = if (nowNext.isNotEmpty()) it.channelListNowNext + nowNext else it.channelListNowNext,
+                        isLoadingChannelList = false,
+                        hasMoreGroupChannels = hasMore,
+                    )
+                }
             }
         }
     }
@@ -876,9 +1076,22 @@ class PlayerViewModel(
         }
     }
 
+    private fun removeActiveTorrentIfNeeded() {
+        val spec = currentVodSpec ?: return
+        val hash = spec.torrentInfoHash?.trim()?.lowercase()?.ifBlank { null } ?: return
+        val removalKey = "${hash}_${spec.sessionId}"
+        if (lastRemovedTorrentSessionKey == removalKey) return
+        lastRemovedTorrentSessionKey = removalKey
+        streamingServerRepository?.removeTorrentAsync(hash)
+    }
+
     override fun onCleared() {
         persistCurrentVodProgress()
+        removeActiveTorrentIfNeeded()
         autoHideJob?.cancel()
+        panelAutoCloseJob?.cancel()
+        groupDebounceJob?.cancel()
+        visibleNowNextJob?.cancel()
         retryJob?.cancel()
         channelObserverJob?.cancel()
         channelListJob?.cancel()
@@ -901,6 +1114,7 @@ class PlayerViewModel(
             guideSettingsRepository: GuideSettingsRepository,
             vodPlaybackSessionStore: VodPlaybackSessionStore? = null,
             vodRepository: VodRepository? = null,
+            streamingServerRepository: StreamingServerRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -916,6 +1130,7 @@ class PlayerViewModel(
                         guideSettingsRepository = guideSettingsRepository,
                         vodPlaybackSessionStore = vodPlaybackSessionStore,
                         vodRepository = vodRepository,
+                        streamingServerRepository = streamingServerRepository,
                     )
                 }
             }

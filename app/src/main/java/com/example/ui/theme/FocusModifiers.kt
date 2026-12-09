@@ -5,6 +5,8 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -25,15 +27,18 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -214,6 +219,68 @@ fun Modifier.tvFocusStyle(
                     color = focusColor,
                     style = Stroke(width = borderWidth.toPx()),
                 )
+            }
+        }
+}
+
+/**
+ * Single OK-press / click selectable modifier tailored for TV list rows.
+ * Draws the chartreuse focus outline strictly inside the row bounds so compact rows
+ * never clip the outline, and supports focus tracking + D-pad single-press selection.
+ */
+fun Modifier.tvSelectable(
+    shape: Shape = RoundedCornerShape(8.dp),
+    borderWidth: Dp = 2.dp,
+    focusLabel: String? = null,
+    onFocused: (() -> Unit)? = null,
+    onFocusChange: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    val token = remember { Any() }
+    val resolvedLabel = focusLabel ?: "selectable_${Integer.toHexString(System.identityHashCode(token))}"
+    var isFocused by remember { mutableStateOf(false) }
+    val focusColor = MaterialTheme.colorScheme.primary
+    val interactionSource = remember { MutableInteractionSource() }
+
+    DisposableEffect(tvFocusRegistry, token) {
+        onDispose { tvFocusRegistry.onItemBlurred(token) }
+    }
+
+    this
+        .onFocusChanged { focusState ->
+            isFocused = focusState.isFocused
+            onFocusChange?.invoke(focusState.isFocused)
+            if (focusState.isFocused) {
+                tvFocusRegistry.onItemFocused(token, resolvedLabel)
+                onFocused?.invoke()
+            } else {
+                tvFocusRegistry.onItemBlurred(token)
+            }
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        )
+        .drawWithContent {
+            drawContent()
+            if (isFocused) {
+                val strokePx = borderWidth.toPx()
+                val inset = strokePx / 2f
+                val insetSize = Size(
+                    width = (size.width - strokePx).coerceAtLeast(1f),
+                    height = (size.height - strokePx).coerceAtLeast(1f),
+                )
+                translate(left = inset, top = inset) {
+                    val outline = shape.createOutline(insetSize, layoutDirection, this)
+                    drawOutline(
+                        outline = outline,
+                        color = focusColor,
+                        style = Stroke(width = strokePx),
+                    )
+                }
             }
         }
 }
