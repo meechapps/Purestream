@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.streaming.StreamingServerBackendMode
 import com.example.streaming.StreamingServerConnectionState
 import com.example.streaming.StreamingServerRepository
 import com.example.streaming.StreamingServerSettingsRepository
+import com.example.streaming.StreamingServerStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,10 +38,16 @@ class StreamingServerSettingsViewModel(
         streamingServerRepository.connectionState,
         localState,
     ) { connection, local ->
-        val input = if (local.hasInitializedInput) local.addressInput else connection.rawServerUrl
+        val input = if (local.hasInitializedInput) {
+            local.addressInput
+        } else if (!connection.isBuiltIn) {
+            connection.rawServerUrl
+        } else {
+            ""
+        }
         StreamingServerSettingsUiState(
             addressInput = input,
-            isTesting = local.isTesting || connection.status == com.example.streaming.StreamingServerStatus.CHECKING,
+            isTesting = local.isTesting || connection.status == StreamingServerStatus.CHECKING,
             connectionState = connection,
             localValidationError = local.localValidationError,
             statusNotice = local.statusNotice,
@@ -75,20 +83,56 @@ class StreamingServerSettingsViewModel(
 
     fun setEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val currentMode = uiState.value.connectionState.backendMode
             val currentInput = localState.value.addressInput.trim()
-            if (currentInput.isNotEmpty()) {
+            if (currentMode != StreamingServerBackendMode.BUILTIN_TORRSERVER && currentInput.isNotEmpty()) {
                 streamingServerRepository.saveServerUrl(currentInput)
             }
             streamingServerRepository.setEnabled(enabled)
         }
     }
 
+    fun selectBackendMode(mode: StreamingServerBackendMode) {
+        viewModelScope.launch {
+            localState.update { it.copy(localValidationError = null) }
+            streamingServerRepository.setBackendMode(mode)
+        }
+    }
+
+    fun selectBuiltinCacheSizeMb(cacheSizeMb: Int) {
+        viewModelScope.launch {
+            streamingServerRepository.setBuiltinCacheSizeMb(cacheSizeMb)
+        }
+    }
+
     fun saveAndTestConnection() {
+        val currentMode = uiState.value.connectionState.backendMode
+        if (currentMode == StreamingServerBackendMode.BUILTIN_TORRSERVER) {
+            viewModelScope.launch {
+                localState.update { it.copy(isTesting = true, localValidationError = null) }
+                val result = streamingServerRepository.testConnection(rawUrlOverride = null)
+                localState.update {
+                    it.copy(
+                        isTesting = false,
+                        statusNotice = if (result.isSuccess) {
+                            "Built-in TorrServer started and responded"
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            return
+        }
+
         val currentInput = uiState.value.addressInput.trim()
         if (currentInput.isEmpty()) {
-            localState.update {
-                it.copy(localValidationError = "Enter a streaming server address (e.g. http://192.168.1.50:11470).")
+            val hint = if (currentMode == StreamingServerBackendMode.EXTERNAL_TORRSERVER) {
+                "Enter a TorrServer address (e.g. http://127.0.0.1:8090)."
+            } else {
+                "Enter a streaming server address (e.g. http://192.168.1.50:11470)."
             }
+            localState.update { it.copy(localValidationError = hint) }
             return
         }
         viewModelScope.launch {

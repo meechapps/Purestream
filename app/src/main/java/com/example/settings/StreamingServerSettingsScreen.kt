@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,9 +34,12 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +72,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.streaming.StreamingServerBackendMode
 import com.example.streaming.StreamingServerStatus
 import com.example.ui.components.PureStreamTextField
 import com.example.ui.theme.LocalTvModeState
@@ -76,7 +82,7 @@ import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StreamingServerSettingsScreen(
     viewModel: StreamingServerSettingsViewModel,
@@ -237,7 +243,7 @@ fun StreamingServerSettingsScreen(
                     }
                 }
 
-                // Server address & Test connection
+                // Engine Mode selector (Built-in TorrServer, External TorrServer, External Stremio Server)
                 Surface(
                     shape = cardShape,
                     color = MaterialTheme.colorScheme.surface,
@@ -246,74 +252,192 @@ fun StreamingServerSettingsScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.streaming_server_address_title),
+                            text = stringResource(R.string.streaming_server_mode_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Text(
-                            text = stringResource(R.string.streaming_server_address_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        EngineModeOptionRow(
+                            title = stringResource(R.string.streaming_server_mode_builtin),
+                            subtitle = stringResource(R.string.streaming_server_mode_builtin_subtitle),
+                            selected = connection.backendMode == StreamingServerBackendMode.BUILTIN_TORRSERVER,
+                            onClick = { viewModel.selectBackendMode(StreamingServerBackendMode.BUILTIN_TORRSERVER) },
+                            testTag = "streaming_server_mode_builtin",
                         )
+                        EngineModeOptionRow(
+                            title = stringResource(R.string.streaming_server_mode_external_torrserver),
+                            subtitle = stringResource(R.string.streaming_server_mode_external_torrserver_subtitle),
+                            selected = connection.backendMode == StreamingServerBackendMode.EXTERNAL_TORRSERVER,
+                            onClick = { viewModel.selectBackendMode(StreamingServerBackendMode.EXTERNAL_TORRSERVER) },
+                            testTag = "streaming_server_mode_external_torrserver",
+                        )
+                        EngineModeOptionRow(
+                            title = stringResource(R.string.streaming_server_mode_external_stremio),
+                            subtitle = stringResource(R.string.streaming_server_mode_external_stremio_subtitle),
+                            selected = connection.backendMode == StreamingServerBackendMode.EXTERNAL_STREMIO,
+                            onClick = { viewModel.selectBackendMode(StreamingServerBackendMode.EXTERNAL_STREMIO) },
+                            testTag = "streaming_server_mode_external_stremio",
+                        )
+                    }
+                }
 
-                        PureStreamTextField(
-                            value = uiState.addressInput,
-                            onValueChange = viewModel::onAddressChanged,
-                            singleLine = true,
-                            label = { Text(stringResource(R.string.streaming_server_address_label)) },
-                            placeholder = { Text(stringResource(R.string.streaming_server_address_placeholder)) },
-                            isError = uiState.localValidationError != null,
-                            supportingText = uiState.localValidationError?.let { err ->
-                                {
-                                    Text(
-                                        text = err,
-                                        color = MaterialTheme.colorScheme.error,
+                if (connection.backendMode == StreamingServerBackendMode.BUILTIN_TORRSERVER) {
+                    // Built-in RAM cache + Start & test card
+                    Surface(
+                        shape = cardShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = cardBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.streaming_server_cache_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.streaming_server_cache_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    64 to R.string.streaming_server_cache_64,
+                                    128 to R.string.streaming_server_cache_128,
+                                    256 to R.string.streaming_server_cache_256,
+                                ).forEach { (mb, labelRes) ->
+                                    FilterChip(
+                                        selected = connection.builtinCacheSizeMb == mb,
+                                        onClick = { viewModel.selectBuiltinCacheSizeMb(mb) },
+                                        label = { Text(stringResource(labelRes)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .tvFocusStyle(RoundedCornerShape(12.dp))
+                                            .testTag("streaming_server_cache_$mb"),
                                     )
                                 }
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { viewModel.saveAndTestConnection() },
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = pureStreamTextFieldColors(),
-                            focusLabel = "streaming_server_address_input",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("streaming_server_address_input"),
-                        )
+                            }
 
-                        Button(
-                            onClick = viewModel::saveAndTestConnection,
-                            enabled = !uiState.isTesting,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .tvFocusStyle(RoundedCornerShape(50))
-                                .testTag("streaming_server_test_button"),
+                            Button(
+                                onClick = viewModel::saveAndTestConnection,
+                                enabled = !uiState.isTesting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusStyle(RoundedCornerShape(50))
+                                    .testTag("streaming_server_test_button"),
+                            ) {
+                                if (uiState.isTesting) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.streaming_server_builtin_starting))
+                                } else {
+                                    Text(stringResource(R.string.streaming_server_builtin_start_test))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // External server address & Test connection
+                    val placeholderRes = if (connection.backendMode == StreamingServerBackendMode.EXTERNAL_TORRSERVER) {
+                        R.string.streaming_server_address_placeholder_torrserver
+                    } else {
+                        R.string.streaming_server_address_placeholder
+                    }
+
+                    Surface(
+                        shape = cardShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = cardBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (uiState.isTesting) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.streaming_server_testing))
-                            } else {
-                                Text(stringResource(R.string.streaming_server_test_button))
+                            Text(
+                                text = stringResource(R.string.streaming_server_address_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.streaming_server_address_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            PureStreamTextField(
+                                value = uiState.addressInput,
+                                onValueChange = viewModel::onAddressChanged,
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.streaming_server_address_label)) },
+                                placeholder = { Text(stringResource(placeholderRes)) },
+                                isError = uiState.localValidationError != null,
+                                supportingText = uiState.localValidationError?.let { err ->
+                                    {
+                                        Text(
+                                            text = err,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { viewModel.saveAndTestConnection() },
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = pureStreamTextFieldColors(),
+                                focusLabel = "streaming_server_address_input",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("streaming_server_address_input"),
+                            )
+
+                            Button(
+                                onClick = viewModel::saveAndTestConnection,
+                                enabled = !uiState.isTesting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusStyle(RoundedCornerShape(50))
+                                    .testTag("streaming_server_test_button"),
+                            ) {
+                                if (uiState.isTesting) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.streaming_server_testing))
+                                } else {
+                                    Text(stringResource(R.string.streaming_server_test_button))
+                                }
                             }
                         }
                     }
                 }
 
-                // Connection status card (host only — never displays full server URL)
+                // Connection status card (host only — never displays full external server URL)
                 val hostLabel = connection.hostOnly.ifBlank { stringResource(R.string.streaming_server_host_fallback) }
                 when (connection.status) {
                     StreamingServerStatus.CONNECTED -> {
@@ -348,12 +472,14 @@ fun StreamingServerSettingsScreen(
                                             if (info.serverVersion.isNotBlank()) {
                                                 add(stringResource(R.string.streaming_server_version_label, info.serverVersion))
                                             }
-                                            add(
-                                                stringResource(
-                                                    R.string.streaming_server_interfaces_count,
-                                                    info.networkInterfaces.size,
-                                                ),
-                                            )
+                                            if (!connection.isBuiltIn) {
+                                                add(
+                                                    stringResource(
+                                                        R.string.streaming_server_interfaces_count,
+                                                        info.networkInterfaces.size,
+                                                    ),
+                                                )
+                                            }
                                             if (info.hardwareAccelerations.isNotEmpty()) {
                                                 add(
                                                     stringResource(
@@ -518,6 +644,66 @@ fun StreamingServerSettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(64.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineModeOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val rowShape = RoundedCornerShape(14.dp)
+    Surface(
+        onClick = onClick,
+        shape = rowShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .tvFocusStyle(rowShape, focusLabel = testTag)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                modifier = Modifier.focusProperties { canFocus = false },
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

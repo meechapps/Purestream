@@ -25,6 +25,7 @@ data class StreamingServerInfo(
 
 data class StreamingServerConnectionState(
     val isEnabled: Boolean = false,
+    val backendMode: StreamingServerBackendMode = StreamingServerBackendMode.BUILTIN_TORRSERVER,
     val rawServerUrl: String = "",
     val normalizedServerUrl: String = "",
     val hostOnly: String = "",
@@ -32,7 +33,15 @@ data class StreamingServerConnectionState(
     val serverInfo: StreamingServerInfo? = null,
     val error: StreamingServerFailure? = null,
     val lastCheckedAtMs: Long = 0L,
+    val builtinCacheSizeMb: Int = DEFAULT_BUILTIN_CACHE_SIZE_MB,
 ) {
+    val isBuiltIn: Boolean
+        get() = backendMode == StreamingServerBackendMode.BUILTIN_TORRSERVER
+
+    val usesTorrServerProtocol: Boolean
+        get() = backendMode == StreamingServerBackendMode.BUILTIN_TORRSERVER ||
+            backendMode == StreamingServerBackendMode.EXTERNAL_TORRSERVER
+
     val isConnected: Boolean
         get() = isEnabled && status == StreamingServerStatus.CONNECTED && normalizedServerUrl.isNotBlank()
 }
@@ -78,6 +87,7 @@ data class TorrentLaunchSpec(
     val sessionId: String,
     val infoHash: String,
     val explicitFileIdx: Int? = null,
+    val useExactFileIndex: Boolean = false,
     val sources: List<String> = emptyList(),
     val filenameHint: String? = null,
     val title: String,

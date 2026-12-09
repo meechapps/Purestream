@@ -41,6 +41,8 @@ object TorrentFileSelector {
         filenameHint: String? = null,
         season: Int? = null,
         episode: Int? = null,
+        useExactFileIndex: Boolean = false,
+        isOneBasedFileIds: Boolean = false,
     ): TorrentFileEntry {
         if (files.isEmpty()) {
             throw UnsupportedTorrentFilesException(
@@ -49,7 +51,7 @@ object TorrentFileSelector {
             )
         }
 
-        if (explicitFileIdx != null) {
+        if (explicitFileIdx != null && (useExactFileIndex || !isOneBasedFileIds)) {
             val matched = files.firstOrNull { it.index == explicitFileIdx }
                 ?: throw UnsupportedTorrentFilesException(
                     message = "Requested file index $explicitFileIdx was not found in this torrent.",
@@ -80,6 +82,20 @@ object TorrentFileSelector {
                     it.path.substringAfterLast('/').equals(cleanHint, ignoreCase = true)
             }
             if (exactHint != null) return exactHint
+        }
+
+        if (explicitFileIdx != null && isOneBasedFileIds) {
+            val mapped = files.firstOrNull { it.index == explicitFileIdx + 1 }
+                ?: files.getOrNull(explicitFileIdx)
+            if (mapped != null) {
+                if (!isPlayableVideoFile(mapped)) {
+                    throw UnsupportedTorrentFilesException(
+                        message = "Selected file '${mapped.displayName}' is not a supported video format.",
+                        rawDetails = "Selected fileIdx=$explicitFileIdx (${mapped.path}) is not a playable video extension.",
+                    )
+                }
+                return mapped
+            }
         }
 
         if (season != null && episode != null && season >= 0 && episode >= 0) {

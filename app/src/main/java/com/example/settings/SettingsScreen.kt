@@ -257,7 +257,11 @@ fun SettingsScreen(
                 StreamingServerStatus.DISABLED -> stringResource(R.string.settings_streaming_server_off)
                 StreamingServerStatus.NOT_CONFIGURED -> stringResource(R.string.settings_streaming_server_not_configured)
                 StreamingServerStatus.CHECKING -> stringResource(R.string.streaming_server_checking_host, hostLabel)
-                StreamingServerStatus.CONNECTED -> stringResource(R.string.streaming_server_connected_host, hostLabel)
+                StreamingServerStatus.CONNECTED -> if (streamingState.isBuiltIn) {
+                    stringResource(R.string.settings_streaming_server_builtin_ready)
+                } else {
+                    stringResource(R.string.streaming_server_connected_host, hostLabel)
+                }
                 StreamingServerStatus.ERROR -> if (streamingState.hostOnly.isNotBlank()) {
                     stringResource(R.string.settings_streaming_server_error_host, streamingState.hostOnly)
                 } else {

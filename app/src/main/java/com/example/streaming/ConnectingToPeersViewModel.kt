@@ -132,6 +132,7 @@ class ConnectingToPeersViewModel(
             streamingServerRepository.createTorrent(
                 infoHash = spec.infoHash,
                 sources = spec.sources,
+                title = spec.title,
             )
         } catch (err: StreamingServerRequestException) {
             _uiState.update {
@@ -170,6 +171,8 @@ class ConnectingToPeersViewModel(
                 filenameHint = spec.filenameHint,
                 season = spec.season,
                 episode = spec.episodeNumber,
+                useExactFileIndex = spec.useExactFileIndex,
+                isOneBasedFileIds = streamingServerRepository.isUsingTorrServer(),
             )
         } catch (err: UnsupportedTorrentFilesException) {
             streamingServerRepository.removeTorrentAsync(spec.infoHash)
@@ -205,6 +208,11 @@ class ConnectingToPeersViewModel(
         val startMs = System.currentTimeMillis()
         var everHadPeers = false
 
+        val preloadJob = viewModelScope.launch {
+            streamingServerRepository.triggerPreloadIfSupported(spec.infoHash, chosenFile.index)
+        }
+
+        try {
         while (viewModelScope.coroutineContext[Job]?.isActive == true && !isCancelledByUser) {
             val stats = try {
                 streamingServerRepository.fetchStats(spec.infoHash, chosenFile.index)
@@ -318,6 +326,9 @@ class ConnectingToPeersViewModel(
             }
 
             delay(pollIntervalMs)
+        }
+        } finally {
+            preloadJob.cancel()
         }
     }
 

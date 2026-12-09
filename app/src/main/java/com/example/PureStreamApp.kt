@@ -82,10 +82,23 @@ class AppContainer(application: Application) {
         com.example.streaming.StreamingServerClient(okHttpClient)
     }
 
+    val torrServerClient: com.example.streaming.TorrServerClient by lazy {
+        com.example.streaming.TorrServerClient(okHttpClient)
+    }
+
+    val embeddedTorrServerManager: com.example.streaming.EmbeddedTorrServerManager by lazy {
+        com.example.streaming.EmbeddedTorrServerManager(
+            appContext = appContext,
+            torrServerClient = torrServerClient,
+        )
+    }
+
     val streamingServerRepository: com.example.streaming.StreamingServerRepository by lazy {
         com.example.streaming.StreamingServerRepository(
             settingsRepository = streamingServerSettingsRepository,
             client = streamingServerClient,
+            torrServerClient = torrServerClient,
+            embeddedTorrServerManager = embeddedTorrServerManager,
         )
     }
 

@@ -3,6 +3,7 @@ package com.example.streaming
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -13,23 +14,46 @@ import java.net.URI
 private val Context.streamingServerDataStore by preferencesDataStore(name = "streaming_server_settings")
 
 const val DEFAULT_STREAMING_SERVER_PORT = 11470
+const val DEFAULT_BUILTIN_CACHE_SIZE_MB = 64
+
+enum class StreamingServerBackendMode(val storageKey: String, val defaultPort: Int) {
+    BUILTIN_TORRSERVER("builtin_torrserver", DEFAULT_BUILTIN_TORRSERVER_PORT),
+    EXTERNAL_TORRSERVER("external_torrserver", DEFAULT_BUILTIN_TORRSERVER_PORT),
+    EXTERNAL_STREMIO("external_stremio", DEFAULT_STREAMING_SERVER_PORT);
+
+    companion object {
+        fun fromKey(raw: String?): StreamingServerBackendMode =
+            entries.firstOrNull { it.storageKey == raw } ?: BUILTIN_TORRSERVER
+    }
+}
 
 data class StreamingServerSettings(
-    val isEnabled: Boolean = false,
+    val isEnabled: Boolean = true,
+    val backendMode: StreamingServerBackendMode = StreamingServerBackendMode.BUILTIN_TORRSERVER,
     val serverUrl: String = "",
+    val builtinCacheSizeMb: Int = DEFAULT_BUILTIN_CACHE_SIZE_MB,
 ) {
     val normalizedServerUrl: String
-        get() = StreamingServerUrlUtils.normalizeOrEmpty(serverUrl)
+        get() = when (backendMode) {
+            StreamingServerBackendMode.BUILTIN_TORRSERVER -> LOCAL_BUILTIN_TORRSERVER_URL
+            else -> StreamingServerUrlUtils.normalizeOrEmpty(serverUrl, backendMode.defaultPort)
+        }
 
     val hostOnly: String
-        get() = StreamingServerUrlUtils.extractHostOnly(normalizedServerUrl.ifBlank { serverUrl })
+        get() = when (backendMode) {
+            StreamingServerBackendMode.BUILTIN_TORRSERVER -> "Built-in TorrServer"
+            else -> StreamingServerUrlUtils.extractHostOnly(normalizedServerUrl.ifBlank { serverUrl })
+        }
 }
 
 object StreamingServerUrlUtils {
     private val SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
     private val ANY_URL_REGEX = Regex("(?:https?|stremio|udp|wss?)://[^/\\s]+(?:/[^\\s]*)?|magnet:\\?\\S+", RegexOption.IGNORE_CASE)
 
-    fun normalizeServerUrl(rawInput: String): String {
+    fun normalizeServerUrl(
+        rawInput: String,
+        defaultPort: Int = DEFAULT_STREAMING_SERVER_PORT,
+    ): String {
         val trimmed = rawInput.trim()
         require(trimmed.isNotEmpty()) { "Please enter a streaming server address." }
 
@@ -52,7 +76,7 @@ object StreamingServerUrlUtils {
 
         val port = when {
             parsed.port in 1..65535 -> parsed.port
-            scheme == "http" -> DEFAULT_STREAMING_SERVER_PORT
+            scheme == "http" -> defaultPort
             else -> -1
         }
 
@@ -72,9 +96,12 @@ object StreamingServerUrlUtils {
         }
     }
 
-    fun normalizeOrEmpty(rawInput: String): String {
+    fun normalizeOrEmpty(
+        rawInput: String,
+        defaultPort: Int = DEFAULT_STREAMING_SERVER_PORT,
+    ): String {
         if (rawInput.isBlank()) return ""
-        return runCatching { normalizeServerUrl(rawInput) }.getOrDefault("")
+        return runCatching { normalizeServerUrl(rawInput, defaultPort) }.getOrDefault("")
     }
 
     fun extractHostOnly(rawInput: String): String {
@@ -105,12 +132,26 @@ class StreamingServerSettingsRepository(
     private val context: Context,
 ) {
     private val keyEnabled = booleanPreferencesKey("streaming_server_enabled")
+    private val keyBackendMode = stringPreferencesKey("streaming_server_backend_mode")
     private val keyServerUrl = stringPreferencesKey("streaming_server_url")
+    private val keyCacheSizeMb = intPreferencesKey("streaming_server_builtin_cache_mb")
 
     val settings: Flow<StreamingServerSettings> = context.streamingServerDataStore.data.map { prefs ->
+        val savedUrl = prefs[keyServerUrl].orEmpty()
+        val savedModeRaw = prefs[keyBackendMode]
+        // Backward-compatibility: if an external server URL was previously saved without backendMode, keep EXTERNAL_STREMIO
+        val resolvedMode = when {
+            savedModeRaw != null -> StreamingServerBackendMode.fromKey(savedModeRaw)
+            savedUrl.isNotBlank() -> StreamingServerBackendMode.EXTERNAL_STREMIO
+            else -> StreamingServerBackendMode.BUILTIN_TORRSERVER
+        }
+        val resolvedEnabled = prefs[keyEnabled] ?: (resolvedMode == StreamingServerBackendMode.BUILTIN_TORRSERVER)
+        val cacheMb = (prefs[keyCacheSizeMb] ?: DEFAULT_BUILTIN_CACHE_SIZE_MB).coerceIn(32, 512)
         StreamingServerSettings(
-            isEnabled = prefs[keyEnabled] ?: false,
-            serverUrl = prefs[keyServerUrl].orEmpty(),
+            isEnabled = resolvedEnabled,
+            backendMode = resolvedMode,
+            serverUrl = savedUrl,
+            builtinCacheSizeMb = cacheMb,
         )
     }
 
@@ -122,12 +163,27 @@ class StreamingServerSettingsRepository(
         }
     }
 
-    suspend fun setServerUrl(rawUrl: String) {
+    suspend fun setBackendMode(mode: StreamingServerBackendMode) {
+        context.streamingServerDataStore.edit { prefs ->
+            prefs[keyBackendMode] = mode.storageKey
+        }
+    }
+
+    suspend fun setBuiltinCacheSizeMb(cacheSizeMb: Int) {
+        context.streamingServerDataStore.edit { prefs ->
+            prefs[keyCacheSizeMb] = cacheSizeMb.coerceIn(32, 512)
+        }
+    }
+
+    suspend fun setServerUrl(
+        rawUrl: String,
+        defaultPort: Int = DEFAULT_STREAMING_SERVER_PORT,
+    ) {
         val cleaned = rawUrl.trim()
         val stored = if (cleaned.isEmpty()) {
             ""
         } else {
-            runCatching { StreamingServerUrlUtils.normalizeServerUrl(cleaned) }.getOrDefault(cleaned)
+            runCatching { StreamingServerUrlUtils.normalizeServerUrl(cleaned, defaultPort) }.getOrDefault(cleaned)
         }
         context.streamingServerDataStore.edit { prefs ->
             prefs[keyServerUrl] = stored
