@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -63,7 +64,12 @@ import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
 
-@OptIn(ExperimentalMaterial3Api::class)
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackSettingsScreen(
     viewModel: PlaybackSettingsViewModel,
@@ -191,6 +197,7 @@ fun PlaybackSettingsScreen(
                                     BufferSizePreset.SMALL -> R.string.playback_buffer_small
                                     BufferSizePreset.MEDIUM -> R.string.playback_buffer_medium
                                     BufferSizePreset.LARGE -> R.string.playback_buffer_large
+                                    BufferSizePreset.LARGE_HIGH_BITRATE -> R.string.playback_buffer_large_high_bitrate
                                 }
                                 val itemShape = SegmentedButtonDefaults.itemShape(
                                     index = index,
@@ -215,8 +222,64 @@ fun PlaybackSettingsScreen(
                                         )
                                         .testTag("buffer_preset_${preset.name.lowercase()}"),
                                 ) {
-                                    Text(text = stringResource(labelRes))
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = stringResource(R.string.playback_subtitle_lang_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.playback_subtitle_lang_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val langOptions = listOf(
+                            "" to R.string.playback_subtitle_lang_off,
+                            "en" to R.string.playback_subtitle_lang_en,
+                            "es" to R.string.playback_subtitle_lang_es,
+                            "fr" to R.string.playback_subtitle_lang_fr,
+                            "de" to R.string.playback_subtitle_lang_de,
+                            "it" to R.string.playback_subtitle_lang_it,
+                            "pt" to R.string.playback_subtitle_lang_pt,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            langOptions.forEach { (langCode, labelRes) ->
+                                val isSelected = settings.preferredSubtitleLanguage.equals(langCode, ignoreCase = true)
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.setPreferredSubtitleLanguage(langCode) },
+                                    label = { Text(stringResource(labelRes)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .tvFocusStyle(RoundedCornerShape(12.dp))
+                                        .testTag("sub_lang_${langCode.ifBlank { "off" }}"),
+                                )
                             }
                         }
                     }

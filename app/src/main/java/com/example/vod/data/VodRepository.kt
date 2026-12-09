@@ -822,6 +822,7 @@ class VodRepository(
         selectedVideo: StremioMetaVideo?,
         addonSubtitles: List<StremioSubtitleTrack>,
         resumePositionMs: Long,
+        alternateStreams: List<StremioStream> = emptyList(),
     ): VodPlaybackLaunchSpec {
         val streamUrl = requireNotNull(stream.url) { "Stream does not have a direct URL." }
         val episodeId = selectedVideo?.id ?: details.id
@@ -840,6 +841,34 @@ class VodRepository(
             .filter { it.url.isNotBlank() }
             .distinctBy { it.url }
 
+        val alternateSpecs = alternateStreams
+            .filter { it.isDirectPlayable && it != stream }
+            .take(6)
+            .map { altStream ->
+                val altSubs = (altStream.subtitles + addonSubtitles)
+                    .filter { it.url.isNotBlank() }
+                    .distinctBy { it.url }
+                playbackSessionStore.createSession { altId ->
+                    VodPlaybackLaunchSpec(
+                        sessionId = altId,
+                        streamUrl = altStream.url.orEmpty(),
+                        requestHeaders = altStream.requestHeaders,
+                        title = details.name,
+                        subtitle = subtitleLabel,
+                        metaId = details.id,
+                        metaType = details.type,
+                        episodeId = episodeId,
+                        episodeTitle = episodeTitle,
+                        season = selectedVideo?.season,
+                        episodeNumber = selectedVideo?.episode,
+                        posterUrl = details.posterUrl,
+                        streamName = altStream.displayHeadline,
+                        subtitles = altSubs,
+                        resumePositionMs = resumePositionMs,
+                    )
+                }
+            }
+
         return playbackSessionStore.createSession { sessionId ->
             VodPlaybackLaunchSpec(
                 sessionId = sessionId,
@@ -857,6 +886,7 @@ class VodRepository(
                 streamName = stream.displayHeadline,
                 subtitles = mergedSubtitles,
                 resumePositionMs = resumePositionMs,
+                alternateStreamSessionIds = alternateSpecs.map { it.sessionId },
             )
         }
     }

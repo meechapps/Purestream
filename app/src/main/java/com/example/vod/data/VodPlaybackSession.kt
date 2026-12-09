@@ -24,6 +24,7 @@ data class VodPlaybackLaunchSpec(
     val torrentFileIdx: Int? = null,
     val torrentSources: List<String> = emptyList(),
     val torrentFilename: String = "",
+    val alternateStreamSessionIds: List<String> = emptyList(),
 )
 
 class VodPlaybackSessionStore {

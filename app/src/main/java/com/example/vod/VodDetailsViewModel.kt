@@ -209,6 +209,7 @@ class VodDetailsViewModel(
             0L
         }
 
+        val allPlayableDirect = state.streamGroups.flatMap { it.streams }.filter { it.isDirectPlayable && it != stream }
         viewModelScope.launch {
             val spec = vodRepository.createPlaybackSession(
                 details = details,
@@ -216,6 +217,7 @@ class VodDetailsViewModel(
                 selectedVideo = selectedEpisode,
                 addonSubtitles = state.addonSubtitles,
                 resumePositionMs = resumeMs,
+                alternateStreams = allPlayableDirect,
             )
             dismissStreamSheet()
             onSessionCreated(spec.sessionId)

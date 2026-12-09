@@ -322,6 +322,7 @@ fun SettingsScreen(
                 BufferSizePreset.SMALL -> stringResource(R.string.playback_buffer_small)
                 BufferSizePreset.MEDIUM -> stringResource(R.string.playback_buffer_medium)
                 BufferSizePreset.LARGE -> stringResource(R.string.playback_buffer_large)
+                BufferSizePreset.LARGE_HIGH_BITRATE -> stringResource(R.string.playback_buffer_large_high_bitrate)
             }
             val userAgentSummary = if (uiState.playbackSettings.customUserAgent.isBlank()) {
                 stringResource(R.string.settings_playback_default_ua)

@@ -429,23 +429,29 @@ class VodViewModel(
                 magnetDialogState.update {
                     it.copy(
                         isInspecting = false,
-                        errorMessage = err.summary,
-                        errorRawDetails = err.rawDetails,
+                        errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.summary),
+                        errorRawDetails = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.rawDetails),
                     )
                 }
             } catch (err: UnsupportedTorrentFilesException) {
                 magnetDialogState.update {
                     it.copy(
                         isInspecting = false,
-                        errorMessage = err.message ?: "No playable video files found.",
-                        errorRawDetails = err.rawDetails,
+                        errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(
+                            err.message ?: "No playable video files found.",
+                        ),
+                        errorRawDetails = err.rawDetails?.let { raw ->
+                            com.example.addons.data.StremioUrlUtils.maskSensitiveText(raw)
+                        },
                     )
                 }
             } catch (t: Throwable) {
                 magnetDialogState.update {
                     it.copy(
                         isInspecting = false,
-                        errorMessage = t.message ?: "Unable to load magnet link.",
+                        errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(
+                            t.message ?: "Unable to load magnet link.",
+                        ),
                         errorRawDetails = null,
                     )
                 }

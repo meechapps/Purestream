@@ -14,17 +14,32 @@ object StremioJsonParser {
         isLenient = true
     }
 
-    private val QUALITY_REGEXES = listOf(
-        Regex("\\b(4K|2160p)\\b", RegexOption.IGNORE_CASE) to "4K",
-        Regex("\\b1080p\\b", RegexOption.IGNORE_CASE) to "1080p",
-        Regex("\\b720p\\b", RegexOption.IGNORE_CASE) to "720p",
-        Regex("\\b480p\\b", RegexOption.IGNORE_CASE) to "480p",
-        Regex("\\b(Dolby\\s*Vision|DoVi|\\bDV\\b)\\b", RegexOption.IGNORE_CASE) to "DV",
-        Regex("\\bHDR10\\+?\\b", RegexOption.IGNORE_CASE) to "HDR10",
+    private val RESOLUTION_REGEXES = listOf(
+        Regex("\\b(4K|2160p)\\b", RegexOption.IGNORE_CASE) to ("2160p" to 2160),
+        Regex("\\b1080p\\b", RegexOption.IGNORE_CASE) to ("1080p" to 1080),
+        Regex("\\b720p\\b", RegexOption.IGNORE_CASE) to ("720p" to 720),
+        Regex("\\b480p\\b", RegexOption.IGNORE_CASE) to ("480p" to 480),
+    )
+
+    private val HDR_REGEXES = listOf(
+        Regex("\\b(Dolby\\s*Vision|DoVi|\\bDV\\b)\\b", RegexOption.IGNORE_CASE) to "Dolby Vision",
+        Regex("\\bHDR10\\+\\b", RegexOption.IGNORE_CASE) to "HDR10+",
+        Regex("\\bHDR10\\b", RegexOption.IGNORE_CASE) to "HDR10",
         Regex("\\bHDR\\b", RegexOption.IGNORE_CASE) to "HDR",
+    )
+
+    private val CODEC_REGEXES = listOf(
         Regex("\\b(HEVC|H\\.?265|x265)\\b", RegexOption.IGNORE_CASE) to "HEVC",
+        Regex("\\b(AVC|H\\.?264|x264)\\b", RegexOption.IGNORE_CASE) to "AVC",
+        Regex("\\bAV1\\b", RegexOption.IGNORE_CASE) to "AV1",
+        Regex("\\bVP9\\b", RegexOption.IGNORE_CASE) to "VP9",
         Regex("\\bREMUX\\b", RegexOption.IGNORE_CASE) to "REMUX",
         Regex("\\bWEB-?DL\\b", RegexOption.IGNORE_CASE) to "WEB-DL",
+    )
+
+    private val FILE_SIZE_REGEX = Regex(
+        "(?<!\\d)(?<!\\d\\.)(\\d+(?:\\.\\d+)?)\\s*(GB|MB|GiB|MiB)(?=[^A-Za-z0-9]|$)",
+        RegexOption.IGNORE_CASE,
     )
 
     fun parseManifest(rawJson: String): StremioManifest {
@@ -150,7 +165,7 @@ object StremioJsonParser {
             val filename = behaviorHintsObj?.str("filename")?.ifBlank { null }
             val subtitles = parseSubtitleArray(obj["subtitles"] as? JsonArray)
             val combinedText = "$name $title $description"
-            val qualityTags = extractQualityTags(combinedText)
+            val qualityMeta = extractStreamQuality(combinedText)
 
             StremioStream(
                 addonId = addonId,
@@ -166,7 +181,9 @@ object StremioJsonParser {
                 filename = filename,
                 requestHeaders = requestHeaders,
                 subtitles = subtitles,
-                qualityTags = qualityTags,
+                qualityTags = qualityMeta.tags,
+                parsedSizeBytes = qualityMeta.parsedSizeBytes,
+                resolutionRank = qualityMeta.resolutionRank,
             )
         }
     }
@@ -176,16 +193,82 @@ object StremioJsonParser {
         return parseSubtitleArray(root["subtitles"] as? JsonArray)
     }
 
-    fun extractQualityTags(text: String): List<String> {
-        if (text.isBlank()) return emptyList()
+    data class StreamParsedQuality(
+        val tags: List<String>,
+        val parsedSizeBytes: Long?,
+        val resolutionRank: Int,
+    )
+
+    fun extractQualityTags(text: String): List<String> = extractStreamQuality(text).tags
+
+    fun extractStreamQuality(text: String): StreamParsedQuality {
+        if (text.isBlank()) return StreamParsedQuality(emptyList(), null, 0)
         val tags = mutableListOf<String>()
-        for ((regex, label) in QUALITY_REGEXES) {
+        var resRank = 0
+
+        // 1. Resolution
+        for ((regex, pair) in RESOLUTION_REGEXES) {
+            val (label, rank) = pair
             if (regex.containsMatchIn(text) && label !in tags) {
-                if (label == "HDR" && "HDR10" in tags) continue
+                tags.add(label)
+                if (rank > resRank) resRank = rank
+                break
+            }
+        }
+
+        // 2. HDR & Dolby Vision
+        for ((regex, label) in HDR_REGEXES) {
+            if (regex.containsMatchIn(text) && label !in tags) {
+                if (label == "HDR" && tags.any { it.startsWith("HDR10") }) continue
                 tags.add(label)
             }
         }
-        return tags
+
+        // 3. Codec
+        for ((regex, label) in CODEC_REGEXES) {
+            if (regex.containsMatchIn(text) && label !in tags) {
+                tags.add(label)
+            }
+        }
+
+        // 4. File Size
+        var parsedBytes: Long? = null
+        val sizeMatch = FILE_SIZE_REGEX.find(text)
+        if (sizeMatch != null) {
+            val numStr = sizeMatch.groupValues.getOrNull(1)?.trim().orEmpty()
+            val unitStr = sizeMatch.groupValues.getOrNull(2)?.trim()?.uppercase().orEmpty()
+            val num = numStr.toDoubleOrNull()
+            if (num != null && num > 0.0) {
+                val (bytes, formattedTag) = when (unitStr) {
+                    "GB", "GIB" -> {
+                        val b = (num * 1024.0 * 1024.0 * 1024.0).toLong()
+                        val fmt = if (num >= 10.0 || (num * 10 % 10 == 0.0)) {
+                            "%.1f GB".format(java.util.Locale.US, num).removeSuffix(".0 GB").let { if (it.endsWith(" GB")) it else "$it GB" }
+                        } else {
+                            "%.1f GB".format(java.util.Locale.US, num)
+                        }
+                        b to fmt
+                    }
+                    "MB", "MIB" -> {
+                        val b = (num * 1024.0 * 1024.0).toLong()
+                        b to "${num.toLong()} MB"
+                    }
+                    else -> null to null
+                }
+                if (bytes != null && formattedTag != null) {
+                    parsedBytes = bytes
+                    if (formattedTag !in tags) {
+                        tags.add(formattedTag)
+                    }
+                }
+            }
+        }
+
+        return StreamParsedQuality(
+            tags = tags,
+            parsedSizeBytes = parsedBytes,
+            resolutionRank = resRank,
+        )
     }
 
     private fun parseResources(element: JsonElement?): List<StremioResourceSpec> {
@@ -295,13 +378,35 @@ object StremioJsonParser {
 
     private fun parseRequestHeaders(behaviorHints: JsonObject?): Map<String, String> {
         if (behaviorHints == null) return emptyMap()
-        val proxyHeaders = behaviorHints["proxyHeaders"] as? JsonObject ?: return emptyMap()
-        val requestObj = proxyHeaders["request"] as? JsonObject ?: return emptyMap()
-        return requestObj.entries.mapNotNull { (key, value) ->
-            val prim = value as? JsonPrimitive ?: return@mapNotNull null
-            val str = prim.content.trim()
-            if (key.isBlank() || str.isBlank()) null else key.trim() to str
-        }.toMap()
+        val headers = mutableMapOf<String, String>()
+
+        val proxyHeaders = behaviorHints["proxyHeaders"] as? JsonObject
+        val requestObj = proxyHeaders?.get("request") as? JsonObject
+        if (requestObj != null) {
+            for ((key, value) in requestObj) {
+                val prim = value as? JsonPrimitive ?: continue
+                val str = prim.content.trim()
+                if (key.isNotBlank() && str.isNotBlank()) headers[key.trim()] = str
+            }
+        } else if (proxyHeaders != null) {
+            for ((key, value) in proxyHeaders) {
+                val prim = value as? JsonPrimitive ?: continue
+                val str = prim.content.trim()
+                if (key.isNotBlank() && str.isNotBlank()) headers[key.trim()] = str
+            }
+        }
+
+        val directHeaders = behaviorHints["headers"] as? JsonObject
+        if (directHeaders != null) {
+            for ((key, value) in directHeaders) {
+                val prim = value as? JsonPrimitive ?: continue
+                val str = prim.content.trim()
+                if (key.isNotBlank() && str.isNotBlank() && !headers.containsKey(key.trim())) {
+                    headers[key.trim()] = str
+                }
+            }
+        }
+        return headers
     }
 
     private fun parseSubtitleArray(arr: JsonArray?): List<StremioSubtitleTrack> {

@@ -142,8 +142,8 @@ class ConnectingToPeersViewModel(
                     } else {
                         ConnectingErrorCategory.SERVER_REJECTED
                     },
-                    errorMessage = err.summary,
-                    errorRawDetails = err.rawDetails,
+                    errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.summary),
+                    errorRawDetails = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.rawDetails),
                 )
             }
             return
@@ -152,8 +152,12 @@ class ConnectingToPeersViewModel(
                 it.copy(
                     stage = ConnectingStage.ERROR,
                     errorCategory = ConnectingErrorCategory.SERVER_UNREACHABLE,
-                    errorMessage = t.message ?: "Unable to connect to streaming server.",
-                    errorRawDetails = t.message,
+                    errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(
+                        t.message ?: "Unable to connect to streaming server.",
+                    ),
+                    errorRawDetails = t.message?.let { msg ->
+                        com.example.addons.data.StremioUrlUtils.maskSensitiveText(msg)
+                    },
                 )
             }
             return
@@ -173,8 +177,12 @@ class ConnectingToPeersViewModel(
                 it.copy(
                     stage = ConnectingStage.ERROR,
                     errorCategory = ConnectingErrorCategory.UNSUPPORTED_FILES,
-                    errorMessage = err.message ?: "No playable video files found in this torrent.",
-                    errorRawDetails = err.rawDetails,
+                    errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(
+                        err.message ?: "No playable video files found in this torrent.",
+                    ),
+                    errorRawDetails = err.rawDetails?.let { raw ->
+                        com.example.addons.data.StremioUrlUtils.maskSensitiveText(raw)
+                    },
                 )
             }
             return
@@ -211,8 +219,8 @@ class ConnectingToPeersViewModel(
                             } else {
                                 ConnectingErrorCategory.SERVER_REJECTED
                             },
-                            errorMessage = err.summary,
-                            errorRawDetails = err.rawDetails,
+                            errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.summary),
+                            errorRawDetails = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.rawDetails),
                         )
                     }
                 }
@@ -251,8 +259,8 @@ class ConnectingToPeersViewModel(
                         it.copy(
                             stage = ConnectingStage.ERROR,
                             errorCategory = ConnectingErrorCategory.SERVER_UNREACHABLE,
-                            errorMessage = err.summary,
-                            errorRawDetails = err.rawDetails,
+                            errorMessage = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.summary),
+                            errorRawDetails = com.example.addons.data.StremioUrlUtils.maskSensitiveText(err.rawDetails),
                         )
                     }
                     return

@@ -26,10 +26,8 @@ object LiveAssistantToolNames {
     const val PLAY_STREAM = "play_stream"
 }
 
-private val URL_IN_TEXT_REGEX = Regex("(?:https?|stremio)://\\S+|magnet:\\?\\S+", RegexOption.IGNORE_CASE)
-
 internal fun sanitizeMetadataText(value: String): String {
-    return value.replace(URL_IN_TEXT_REGEX, "[redacted]").trim()
+    return com.example.addons.data.StremioUrlUtils.maskSensitiveText(value).trim()
 }
 
 private fun ChannelMetadata.toPrivacySafeMap(): Map<String, Any?> = mapOf(

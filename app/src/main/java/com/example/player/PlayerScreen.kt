@@ -99,7 +99,7 @@ import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.trackTvFocus
 import com.example.ui.theme.tvFocusStyle
 
-@OptIn(UnstableApi::class)
+@kotlin.OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
@@ -463,7 +463,33 @@ fun PlayerScreen(
             }
         }
 
-        // Playback error card with Retry button
+        // Non-buffering status notice (e.g., automatic audio track fallback)
+        val nonBufferingNotice = uiState.statusNotice
+        if (!uiState.isBuffering && uiState.errorMessage == null && !nonBufferingNotice.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = PureStreamThemeTokens.colors.playerChipBackground,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(
+                        top = (if (tvModeState.isTvMode) tvModeState.safeVerticalMargin else 0.dp) + 72.dp,
+                        start = 24.dp,
+                        end = 24.dp,
+                    )
+                    .testTag("player_status_notice"),
+            ) {
+                Text(
+                    text = nonBufferingNotice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                )
+            }
+        }
+
+        // Playback error card with Retry and optional Try next stream buttons
         val error = uiState.errorMessage
         if (error != null) {
             Surface(
@@ -473,7 +499,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(24.dp)
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = 520.dp)
                     .testTag("player_error_card"),
             ) {
                 Column(
@@ -494,7 +520,10 @@ fun PlayerScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(18.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         FilledTonalButton(
                             onClick = onNavigateBack,
                             modifier = Modifier
@@ -517,6 +546,16 @@ fun PlayerScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.player_retry))
+                        }
+                        if (uiState.canTryNextStream) {
+                            FilledTonalButton(
+                                onClick = viewModel::tryNextStream,
+                                modifier = Modifier
+                                    .tvFocusStyle(RoundedCornerShape(50), focusLabel = "player_try_next_button")
+                                    .testTag("player_try_next_button"),
+                            ) {
+                                Text(stringResource(R.string.player_try_next_stream))
+                            }
                         }
                     }
                 }
@@ -610,7 +649,10 @@ fun PlayerScreen(
             SubtitleTrackPickerDialog(
                 tracks = uiState.subtitleTracks,
                 subtitlesDisabled = uiState.subtitlesDisabled,
+                subtitleDelayMs = uiState.subtitleDelayMs,
                 onSelectTrack = viewModel::selectSubtitleTrack,
+                onAdjustDelayMs = viewModel::adjustSubtitleDelayMs,
+                onResetDelay = viewModel::resetSubtitleDelay,
                 onDismiss = viewModel::closeDialog,
             )
         }

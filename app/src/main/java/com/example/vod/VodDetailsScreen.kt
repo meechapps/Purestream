@@ -56,7 +56,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -719,6 +722,12 @@ private fun EpisodeRowCard(
     }
 }
 
+enum class StreamSortOption {
+    ADDON_ORDER,
+    QUALITY,
+    SIZE,
+}
+
 private data class StreamPickerRowItem(
     val addonId: Long,
     val addonName: String,
@@ -740,8 +749,28 @@ private fun StreamsPickerSheetContent(
 ) {
     val tvModeState = LocalTvModeState.current
     val firstStreamFocusRequester = remember { FocusRequester() }
-    val orderedRows = remember(groups) {
-        val flattened = groups.flatMap { grp ->
+    var sortOption by rememberSaveable { mutableStateOf(StreamSortOption.ADDON_ORDER) }
+
+    val sortedGroups = remember(groups, sortOption) {
+        groups.map { grp ->
+            val sortedList = when (sortOption) {
+                StreamSortOption.ADDON_ORDER -> grp.streams
+                StreamSortOption.QUALITY -> grp.streams.sortedWith(
+                    compareByDescending<StremioStream> { it.resolutionRank }
+                        .thenByDescending { it.hasHdrOrDv }
+                        .thenByDescending { it.parsedSizeBytes ?: 0L },
+                )
+                StreamSortOption.SIZE -> grp.streams.sortedWith(
+                    compareByDescending<StremioStream> { it.parsedSizeBytes ?: 0L }
+                        .thenByDescending { it.resolutionRank },
+                )
+            }
+            grp.copy(streams = sortedList)
+        }
+    }
+
+    val orderedRows = remember(sortedGroups) {
+        val flattened = sortedGroups.flatMap { grp ->
             grp.streams.mapIndexed { idx, stream ->
                 StreamPickerRowItem(
                     addonId = grp.addonId,
@@ -802,6 +831,55 @@ private fun StreamsPickerSheetContent(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.vod_sort_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+            FilterChip(
+                selected = sortOption == StreamSortOption.ADDON_ORDER,
+                onClick = { sortOption = StreamSortOption.ADDON_ORDER },
+                label = { Text(stringResource(R.string.vod_sort_addon)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .tvFocusStyle(RoundedCornerShape(12.dp))
+                    .testTag("vod_sort_addon"),
+            )
+            FilterChip(
+                selected = sortOption == StreamSortOption.QUALITY,
+                onClick = { sortOption = StreamSortOption.QUALITY },
+                label = { Text(stringResource(R.string.vod_sort_quality)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .tvFocusStyle(RoundedCornerShape(12.dp))
+                    .testTag("vod_sort_quality"),
+            )
+            FilterChip(
+                selected = sortOption == StreamSortOption.SIZE,
+                onClick = { sortOption = StreamSortOption.SIZE },
+                label = { Text(stringResource(R.string.vod_sort_size)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .tvFocusStyle(RoundedCornerShape(12.dp))
+                    .testTag("vod_sort_size"),
+            )
+        }
 
         if (isLoading) {
             Row(

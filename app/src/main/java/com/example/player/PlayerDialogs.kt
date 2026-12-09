@@ -57,11 +57,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -92,7 +96,12 @@ fun AudioTrackPickerDialog(
                 )
             } else {
                 val anyExplicitlySelected = tracks.any { it.isSelected }
-                Column(modifier = Modifier.selectableGroup()) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
+                ) {
                     TrackRadioRow(
                         label = stringResource(R.string.player_track_auto),
                         selected = !anyExplicitlySelected,
@@ -101,8 +110,19 @@ fun AudioTrackPickerDialog(
                         testTag = "audio_track_auto",
                     )
                     tracks.forEach { option ->
+                        val detailParts = buildList {
+                            option.language.takeIf { it.isNotBlank() }?.let(::add)
+                            option.codec.takeIf { it.isNotBlank() }?.let(::add)
+                            option.channelCountText.takeIf { it.isNotBlank() }?.let(::add)
+                        }.joinToString(" • ")
                         TrackRadioRow(
                             label = option.label,
+                            subtitle = detailParts.ifBlank { null },
+                            unsupportedTag = if (!option.isSupported) {
+                                stringResource(R.string.player_track_unsupported_tag)
+                            } else {
+                                null
+                            },
                             selected = option.isSelected,
                             enabled = option.isSupported,
                             onClick = { onSelectTrack(option) },
@@ -127,37 +147,107 @@ fun AudioTrackPickerDialog(
 fun SubtitleTrackPickerDialog(
     tracks: List<TrackOption>,
     subtitlesDisabled: Boolean,
+    subtitleDelayMs: Long,
     onSelectTrack: (TrackOption?) -> Unit,
+    onAdjustDelayMs: (Long) -> Unit,
+    onResetDelay: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.player_subtitle_tracks)) },
         text = {
-            Column(modifier = Modifier.selectableGroup()) {
-                TrackRadioRow(
-                    label = stringResource(R.string.player_track_off),
-                    selected = subtitlesDisabled,
-                    enabled = true,
-                    onClick = { onSelectTrack(null) },
-                    testTag = "subtitle_track_off",
-                )
-                if (tracks.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.player_no_subtitle_tracks),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Column(modifier = Modifier.selectableGroup()) {
+                    TrackRadioRow(
+                        label = stringResource(R.string.player_track_off),
+                        selected = subtitlesDisabled,
+                        enabled = true,
+                        onClick = { onSelectTrack(null) },
+                        testTag = "subtitle_track_off",
                     )
-                } else {
-                    tracks.forEach { option ->
-                        TrackRadioRow(
-                            label = option.label,
-                            selected = !subtitlesDisabled && option.isSelected,
-                            enabled = option.isSupported,
-                            onClick = { onSelectTrack(option) },
-                            testTag = "subtitle_track_${option.id}",
+                    if (tracks.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.player_no_subtitle_tracks),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
+                    } else {
+                        tracks.forEach { option ->
+                            TrackRadioRow(
+                                label = option.label,
+                                subtitle = option.language.takeIf { it.isNotBlank() && !option.label.contains(it, ignoreCase = true) },
+                                selected = !subtitlesDisabled && option.isSelected,
+                                enabled = option.isSupported,
+                                onClick = { onSelectTrack(option) },
+                                testTag = "subtitle_track_${option.id}",
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.player_subtitle_delay),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onAdjustDelayMs(-250L) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(RoundedCornerShape(50))
+                            .testTag("subtitle_delay_minus_button"),
+                    ) {
+                        Text("-250 ms")
+                    }
+                    Text(
+                        text = stringResource(R.string.player_subtitle_delay_value, subtitleDelayMs),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("subtitle_delay_value_text"),
+                    )
+                    OutlinedButton(
+                        onClick = { onAdjustDelayMs(250L) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(RoundedCornerShape(50))
+                            .testTag("subtitle_delay_plus_button"),
+                    ) {
+                        Text("+250 ms")
+                    }
+                }
+                if (subtitleDelayMs != 0L) {
+                    TextButton(
+                        onClick = onResetDelay,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .tvFocusStyle(RoundedCornerShape(50))
+                            .testTag("subtitle_delay_reset_button"),
+                    ) {
+                        Text(stringResource(R.string.player_subtitle_delay_reset))
                     }
                 }
             }
@@ -532,6 +622,8 @@ private fun TrackRadioRow(
     enabled: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    subtitle: String? = null,
+    unsupportedTag: String? = null,
 ) {
     val rowShape = RoundedCornerShape(12.dp)
     Row(
@@ -545,7 +637,7 @@ private fun TrackRadioRow(
                 role = Role.RadioButton,
                 onClick = onClick,
             )
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -559,14 +651,39 @@ private fun TrackRadioRow(
             ),
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            },
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                },
+            )
+            if (!subtitle.isNullOrBlank() || !unsupportedTag.isNullOrBlank()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                alpha = if (enabled) 1f else 0.6f,
+                            ),
+                        )
+                    }
+                    if (!unsupportedTag.isNullOrBlank()) {
+                        Text(
+                            text = unsupportedTag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

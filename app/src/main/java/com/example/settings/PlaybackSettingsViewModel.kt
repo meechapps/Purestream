@@ -36,6 +36,12 @@ class PlaybackSettingsViewModel(
         }
     }
 
+    fun setPreferredSubtitleLanguage(lang: String) {
+        viewModelScope.launch {
+            playbackSettingsRepository.setPreferredSubtitleLanguage(lang)
+        }
+    }
+
     companion object {
         fun provideFactory(
             playbackSettingsRepository: PlaybackSettingsRepository,

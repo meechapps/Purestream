@@ -54,6 +54,19 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import kotlin.jvm.Volatile
 
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.text.TextOutput
+import com.example.R
+import com.example.addons.data.StremioUrlUtils
+import com.example.settings.data.BufferSizePreset
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
 private const val OVERLAY_AUTO_HIDE_MS = 4500L
 private const val PANEL_AUTO_CLOSE_MS = 10_000L
 private const val GROUP_SWITCH_DEBOUNCE_MS = 250L
@@ -61,6 +74,83 @@ private const val NOW_NEXT_VISIBLE_CACHE_TTL_MS = 60_000L
 private const val MAX_NETWORK_RETRIES = 3
 private const val CHANNEL_LIST_PAGE_SIZE = 100
 private const val MAX_INITIAL_TARGET_PAGES = 40
+private const val STREAM_STARTUP_TIMEOUT_MS = 20_000L
+private const val STATUS_NOTICE_DURATION_MS = 4_500L
+private const val MAX_SUBTITLE_DELAY_MS = 30_000L
+
+private val HTTP_RETRY_CODES = setOf(429, 500, 502, 503, 504)
+
+internal fun buildPlayerOkHttpClient(
+    baseClient: OkHttpClient,
+    headersProvider: () -> Map<String, String>,
+    userAgentProvider: () -> String,
+    retryDelayMs: Long = 500L,
+): OkHttpClient {
+    return baseClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .apply {
+            interceptors().add(
+                0,
+                okhttp3.Interceptor { chain ->
+                    val originalReq = chain.request()
+                    val headers = headersProvider()
+                    val reqBuilder = originalReq.newBuilder()
+                    for ((k, v) in headers) {
+                        if (!k.equals("Range", ignoreCase = true) && !k.equals("User-Agent", ignoreCase = true)) {
+                            reqBuilder.header(k, v)
+                        } else if (k.equals("User-Agent", ignoreCase = true) && v.isNotBlank()) {
+                            reqBuilder.header("User-Agent", v)
+                        }
+                    }
+                    val customUa = userAgentProvider()
+                    val hasCustomHeaderUa = headers.keys.any { it.equals("User-Agent", ignoreCase = true) && !headers[it].isNullOrBlank() }
+                    if (originalReq.header("User-Agent") == null && !hasCustomHeaderUa && customUa.isNotBlank()) {
+                        reqBuilder.header("User-Agent", customUa)
+                    }
+                    val req = reqBuilder.build()
+
+                    var attempt = 0
+                    var response: okhttp3.Response? = null
+                    var lastError: IOException? = null
+                    while (attempt < 3) {
+                        try {
+                            response = chain.proceed(req)
+                            if (response.code in HTTP_RETRY_CODES && attempt < 2) {
+                                response.close()
+                                attempt++
+                                if (retryDelayMs > 0L) {
+                                    try { Thread.sleep(retryDelayMs) } catch (_: InterruptedException) {}
+                                }
+                                continue
+                            }
+                            return@Interceptor response
+                        } catch (e: IOException) {
+                            lastError = e
+                            attempt++
+                            if (attempt < 3 && retryDelayMs > 0L) {
+                                try { Thread.sleep(retryDelayMs) } catch (_: InterruptedException) {}
+                            }
+                        }
+                    }
+                    throw lastError ?: IOException("Network request failed after retries")
+                },
+            )
+        }
+        .build()
+}
+
+private class OffsetTextRenderer(
+    private val delegate: Renderer,
+    private val delayMsProvider: () -> Long,
+) : Renderer by delegate {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        val adjustedUs = (positionUs - delayMsProvider() * 1000L).coerceAtLeast(0L)
+        delegate.render(adjustedUs, elapsedRealtimeUs)
+    }
+}
 
 enum class VideoAspectMode(val resizeMode: Int) {
     FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT),
@@ -83,6 +173,9 @@ data class TrackOption(
     val trackIndex: Int,
     val isSelected: Boolean,
     val isSupported: Boolean,
+    val language: String = "",
+    val codec: String = "",
+    val channelCountText: String = "",
 )
 
 data class PlayerUiState(
@@ -97,6 +190,9 @@ data class PlayerUiState(
     val isBuffering: Boolean = true,
     val statusNotice: String? = null,
     val errorMessage: String? = null,
+    val isStreamTimeout: Boolean = false,
+    val canTryNextStream: Boolean = false,
+    val subtitleDelayMs: Long = 0L,
     val isOverlayVisible: Boolean = true,
     val activeDialog: PlayerDialogType = PlayerDialogType.NONE,
     val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
@@ -147,17 +243,27 @@ class PlayerViewModel(
 
     val player: ExoPlayer
 
+    private val appContext: Context = appContext.applicationContext
     @Volatile
     private var activeVodHeaders: Map<String, String> = emptyMap()
+    @Volatile
+    private var currentCustomUserAgent: String = ""
+    @Volatile
+    private var currentSubtitleDelayMs: Long = 0L
 
     private var currentChannelId: Long = initialChannelId ?: -1L
     private var currentVodSpec: VodPlaybackLaunchSpec? = null
+    private val remainingAlternateSessionIds = ArrayDeque<String>()
     private var lastRemovedTorrentSessionKey: String? = null
     private var hasAppliedInitialVodSeek: Boolean = false
     private var currentPlaylistType: String = PlaylistType.M3U.name
     private var currentStreamUrl: String = ""
     private var hasTriedTsFallback: Boolean = false
     private var autoRetryCount: Int = 0
+    private var hasPerformedAudioFallback: Boolean = false
+    private var hasExplicitAudioOverride: Boolean = false
+    private var hasAppliedInitialPreferredSubtitle: Boolean = false
+    private var isStickyStatusNotice: Boolean = false
     private var autoHideJob: Job? = null
     private var panelAutoCloseJob: Job? = null
     private var groupDebounceJob: Job? = null
@@ -167,34 +273,34 @@ class PlayerViewModel(
     private var channelListJob: Job? = null
     private var vodProgressJob: Job? = null
     private var digitJumpJob: Job? = null
+    private var statusNoticeJob: Job? = null
     private val nowNextFetchedAtMs = HashMap<Long, Long>()
+
+    private var startupTimeoutJob: Job? = null
+    private var currentPreferredSubtitleLang: String = ""
 
     init {
         val settings: PlaybackSettings = kotlinx.coroutines.runBlocking {
             playbackSettingsRepository.getSettings()
         }
-        val userAgent = settings.customUserAgent.ifBlank {
-            Util.getUserAgent(appContext, "PureStream")
+        currentPreferredSubtitleLang = settings.preferredSubtitleLanguage
+        val defaultUa = Util.getUserAgent(this.appContext, "PureStream")
+        currentCustomUserAgent = settings.customUserAgent.ifBlank { defaultUa }
+
+        val retryClient = buildPlayerOkHttpClient(
+            baseClient = okHttpClient,
+            headersProvider = { activeVodHeaders },
+            userAgentProvider = { currentCustomUserAgent },
+        )
+
+        val dataSourceFactory = OkHttpDataSource.Factory(retryClient)
+            .setUserAgent(currentCustomUserAgent)
+
+        val targetBufferBytes = if (settings.bufferSize == BufferSizePreset.LARGE_HIGH_BITRATE) {
+            128 * 1024 * 1024
+        } else {
+            C.LENGTH_UNSET
         }
-
-        val headerAwareClient = okHttpClient.newBuilder()
-            .addInterceptor { chain ->
-                val headers = activeVodHeaders
-                if (headers.isEmpty()) {
-                    chain.proceed(chain.request())
-                } else {
-                    val reqBuilder = chain.request().newBuilder()
-                    for ((k, v) in headers) {
-                        reqBuilder.header(k, v)
-                    }
-                    chain.proceed(reqBuilder.build())
-                }
-            }
-            .build()
-
-        val dataSourceFactory = OkHttpDataSource.Factory(headerAwareClient)
-            .setUserAgent(userAgent)
-
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 settings.bufferSize.minBufferMs,
@@ -202,16 +308,65 @@ class PlayerViewModel(
                 settings.bufferSize.bufferForPlaybackMs,
                 settings.bufferSize.bufferForPlaybackAfterRebufferMs,
             )
+            .apply {
+                if (targetBufferBytes != C.LENGTH_UNSET) {
+                    setTargetBufferBytes(targetBufferBytes)
+                }
+            }
+            .build()
+
+        val renderersFactory = object : DefaultRenderersFactory(this.appContext) {
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) {
+                val rawRenderers = ArrayList<Renderer>()
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, rawRenderers)
+                for (renderer in rawRenderers) {
+                    out.add(OffsetTextRenderer(renderer) { currentSubtitleDelayMs })
+                }
+            }
+        }
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            .setEnableAudioTrackPlaybackParams(true)
+
+        val trackSelectionParameters = TrackSelectionParameters.Builder(this.appContext)
+            .setPreferredAudioMimeTypes(
+                MimeTypes.AUDIO_TRUEHD,
+                MimeTypes.AUDIO_E_AC3_JOC,
+                MimeTypes.AUDIO_E_AC3,
+                MimeTypes.AUDIO_AC3,
+                MimeTypes.AUDIO_DTS_HD,
+                MimeTypes.AUDIO_DTS,
+                MimeTypes.AUDIO_OPUS,
+                MimeTypes.AUDIO_AAC,
+            )
+            .apply {
+                if (settings.preferredSubtitleLanguage.isNotBlank() && settings.preferredSubtitleLanguage != "none") {
+                    setPreferredTextLanguage(settings.preferredSubtitleLanguage)
+                }
+            }
             .build()
 
         val extractorsFactory = DefaultExtractorsFactory()
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
-        player = ExoPlayer.Builder(appContext)
+        player = ExoPlayer.Builder(this.appContext, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
+        player.trackSelectionParameters = trackSelectionParameters
 
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true,
+        )
         player.playWhenReady = true
         player.addListener(
             object : Player.Listener {
@@ -225,6 +380,7 @@ class PlayerViewModel(
                             _uiState.update { it.copy(isBuffering = true) }
                         }
                         Player.STATE_READY -> {
+                            startupTimeoutJob?.cancel()
                             autoRetryCount = 0
                             val vodSpec = currentVodSpec
                             if (vodSpec != null && !hasAppliedInitialVodSeek && vodSpec.resumePositionMs > 2_000L) {
@@ -234,14 +390,16 @@ class PlayerViewModel(
                             _uiState.update {
                                 it.copy(
                                     isBuffering = false,
-                                    statusNotice = null,
+                                    statusNotice = if (isStickyStatusNotice) it.statusNotice else null,
                                     errorMessage = null,
+                                    isStreamTimeout = false,
                                     durationMs = player.duration.coerceAtLeast(0L),
                                     positionMs = player.currentPosition.coerceAtLeast(0L),
                                 )
                             }
                         }
                         Player.STATE_ENDED -> {
+                            startupTimeoutJob?.cancel()
                             if (_uiState.value.isVod) {
                                 _uiState.update {
                                     it.copy(
@@ -264,10 +422,18 @@ class PlayerViewModel(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    startupTimeoutJob?.cancel()
                     handlePlaybackError(error)
                 }
             },
         )
+
+        viewModelScope.launch {
+            playbackSettingsRepository.settings.collect { latest ->
+                currentPreferredSubtitleLang = latest.preferredSubtitleLanguage
+                currentCustomUserAgent = latest.customUserAgent.ifBlank { defaultUa }
+            }
+        }
 
         if (!initialVodSessionId.isNullOrBlank()) {
             loadVodSession(initialVodSessionId)
@@ -333,8 +499,9 @@ class PlayerViewModel(
         val rowSize: GuideRowSize,
     )
 
-    fun loadVodSession(sessionId: String) {
+    fun loadVodSession(sessionId: String, resetAlternates: Boolean = true) {
         retryJob?.cancel()
+        startupTimeoutJob?.cancel()
         channelObserverJob?.cancel()
         digitJumpJob?.cancel()
         removeActiveTorrentIfNeeded()
@@ -344,14 +511,24 @@ class PlayerViewModel(
                 it.copy(
                     isVod = true,
                     isBuffering = false,
+                    canTryNextStream = remainingAlternateSessionIds.isNotEmpty(),
                     errorMessage = "Playback session expired. Go back and select a stream again.",
                 )
             }
             return
         }
 
+        if (resetAlternates) {
+            remainingAlternateSessionIds.clear()
+            remainingAlternateSessionIds.addAll(spec.alternateStreamSessionIds.filter { it != sessionId })
+        }
+
         currentVodSpec = spec
         hasAppliedInitialVodSeek = false
+        hasPerformedAudioFallback = false
+        hasExplicitAudioOverride = false
+        hasAppliedInitialPreferredSubtitle = false
+        currentSubtitleDelayMs = 0L
         currentStreamUrl = spec.streamUrl
         activeVodHeaders = spec.requestHeaders
         _uiState.update {
@@ -364,6 +541,9 @@ class PlayerViewModel(
                 positionMs = spec.resumePositionMs,
                 isBuffering = true,
                 errorMessage = null,
+                isStreamTimeout = false,
+                canTryNextStream = remainingAlternateSessionIds.isNotEmpty(),
+                subtitleDelayMs = 0L,
             )
         }
         startVodStream(spec)
@@ -373,13 +553,19 @@ class PlayerViewModel(
 
     fun loadChannel(channelId: Long) {
         retryJob?.cancel()
+        startupTimeoutJob?.cancel()
         vodProgressJob?.cancel()
         digitJumpJob?.cancel()
         removeActiveTorrentIfNeeded()
         currentVodSpec = null
+        remainingAlternateSessionIds.clear()
         activeVodHeaders = emptyMap()
         currentChannelId = channelId
         hasTriedTsFallback = false
+        hasPerformedAudioFallback = false
+        hasExplicitAudioOverride = false
+        hasAppliedInitialPreferredSubtitle = false
+        currentSubtitleDelayMs = 0L
         autoRetryCount = 0
 
         channelObserverJob?.cancel()
@@ -396,6 +582,9 @@ class PlayerViewModel(
                             vodTitle = "",
                             vodSubtitle = "",
                             channel = info.channel,
+                            canTryNextStream = false,
+                            isStreamTimeout = false,
+                            subtitleDelayMs = 0L,
                         )
                     }
 
@@ -418,7 +607,9 @@ class PlayerViewModel(
 
     fun retryCurrentStream() {
         retryJob?.cancel()
+        startupTimeoutJob?.cancel()
         hasTriedTsFallback = false
+        hasPerformedAudioFallback = false
         autoRetryCount = 0
         val vodSpec = currentVodSpec
         if (vodSpec != null) {
@@ -431,6 +622,18 @@ class PlayerViewModel(
         } else if (currentChannelId > 0L) {
             loadChannel(currentChannelId)
         }
+    }
+
+    fun tryNextStream() {
+        startupTimeoutJob?.cancel()
+        while (remainingAlternateSessionIds.isNotEmpty()) {
+            val nextId = remainingAlternateSessionIds.removeFirst()
+            if (vodPlaybackSessionStore?.getSession(nextId) != null) {
+                loadVodSession(nextId, resetAlternates = false)
+                return
+            }
+        }
+        _uiState.update { it.copy(canTryNextStream = false) }
     }
 
     fun play() {
@@ -676,6 +879,7 @@ class PlayerViewModel(
     }
 
     fun selectAudioTrack(option: TrackOption?) {
+        hasExplicitAudioOverride = option != null
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
         if (option != null) {
@@ -688,6 +892,7 @@ class PlayerViewModel(
     }
 
     fun selectSubtitleTrack(option: TrackOption?) {
+        hasAppliedInitialPreferredSubtitle = true
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (option == null) {
@@ -700,6 +905,17 @@ class PlayerViewModel(
         }
         player.trackSelectionParameters = builder.build()
         closeDialog()
+    }
+
+    fun adjustSubtitleDelayMs(deltaMs: Long) {
+        val nextDelay = (currentSubtitleDelayMs + deltaMs).coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
+        currentSubtitleDelayMs = nextDelay
+        _uiState.update { it.copy(subtitleDelayMs = nextDelay) }
+    }
+
+    fun resetSubtitleDelay() {
+        currentSubtitleDelayMs = 0L
+        _uiState.update { it.copy(subtitleDelayMs = 0L) }
     }
 
     fun loadMoreGroupChannels() {
@@ -833,22 +1049,34 @@ class PlayerViewModel(
     }
 
     private fun startVodStream(spec: VodPlaybackLaunchSpec) {
+        val preferred = currentPreferredSubtitleLang.trim().lowercase()
         val subtitleConfigs = spec.subtitles.mapNotNull { sub ->
             val url = sub.url.trim()
             if (url.isEmpty()) return@mapNotNull null
-            val cleanSubPath = url.substringBefore('?')
+            val cleanSubPath = url.substringBefore('?').substringBefore('#')
+            val lowerUrl = url.lowercase(Locale.ROOT)
             val mimeType = when {
-                cleanSubPath.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                cleanSubPath.endsWith(".srt", ignoreCase = true) || lowerUrl.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
                 cleanSubPath.endsWith(".ass", ignoreCase = true) ||
-                    cleanSubPath.endsWith(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                    cleanSubPath.endsWith(".ssa", ignoreCase = true) ||
+                    lowerUrl.contains(".ass") ||
+                    lowerUrl.contains(".ssa") -> MimeTypes.TEXT_SSA
                 cleanSubPath.endsWith(".ttml", ignoreCase = true) ||
                     cleanSubPath.endsWith(".dfxp", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
                 else -> MimeTypes.TEXT_VTT
             }
+            val matchesPreferred = preferred.isNotEmpty() &&
+                preferred != "none" &&
+                (matchesLanguageCode(sub.lang, preferred) || matchesLanguageCode(sub.label, preferred))
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
                 .setMimeType(mimeType)
                 .setLanguage(sub.lang.ifBlank { null })
                 .setLabel(sub.label.ifBlank { sub.lang }.ifBlank { "Subtitles" })
+                .apply {
+                    if (matchesPreferred) {
+                        setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    }
+                }
                 .build()
         }
 
@@ -863,16 +1091,20 @@ class PlayerViewModel(
             builder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
 
+        isStickyStatusNotice = false
+        statusNoticeJob?.cancel()
         _uiState.update {
             it.copy(
                 isBuffering = true,
                 errorMessage = null,
+                isStreamTimeout = false,
                 statusNotice = null,
             )
         }
         player.setMediaItem(builder.build())
         player.prepare()
         player.play()
+        startStartupTimeout()
     }
 
     private fun startLiveStream(url: String, forceTsMime: Boolean) {
@@ -887,16 +1119,42 @@ class PlayerViewModel(
             }
         }
 
+        isStickyStatusNotice = false
+        statusNoticeJob?.cancel()
         _uiState.update {
             it.copy(
                 isBuffering = true,
                 errorMessage = null,
+                isStreamTimeout = false,
                 statusNotice = if (forceTsMime) "Switching to MPEG-TS stream…" else null,
             )
         }
         player.setMediaItem(builder.build())
         player.prepare()
         player.play()
+        startStartupTimeout()
+    }
+
+    private fun startStartupTimeout() {
+        startupTimeoutJob?.cancel()
+        startupTimeoutJob = viewModelScope.launch {
+            delay(STREAM_STARTUP_TIMEOUT_MS)
+            if (player.playbackState != Player.STATE_READY && _uiState.value.errorMessage == null) {
+                player.stop()
+                isStickyStatusNotice = false
+                statusNoticeJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        isBuffering = false,
+                        statusNotice = null,
+                        errorMessage = appContext.getString(R.string.player_stream_not_responding),
+                        isStreamTimeout = true,
+                        canTryNextStream = remainingAlternateSessionIds.isNotEmpty(),
+                        isOverlayVisible = true,
+                    )
+                }
+            }
+        }
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
@@ -915,10 +1173,14 @@ class PlayerViewModel(
             return
         }
 
+        isStickyStatusNotice = false
+        statusNoticeJob?.cancel()
         _uiState.update {
             it.copy(
                 isBuffering = false,
                 statusNotice = null,
+                isStreamTimeout = false,
+                canTryNextStream = remainingAlternateSessionIds.isNotEmpty(),
                 errorMessage = toFriendlyPlaybackError(error),
             )
         }
@@ -926,10 +1188,13 @@ class PlayerViewModel(
 
     private fun scheduleNetworkRecovery(notice: String) {
         if (autoRetryCount >= MAX_NETWORK_RETRIES) {
+            isStickyStatusNotice = false
+            statusNoticeJob?.cancel()
             _uiState.update {
                 it.copy(
                     isBuffering = false,
                     statusNotice = null,
+                    canTryNextStream = remainingAlternateSessionIds.isNotEmpty(),
                     errorMessage = "Connection lost. Tap Retry to reconnect.",
                 )
             }
@@ -937,10 +1202,11 @@ class PlayerViewModel(
         }
         autoRetryCount++
         val delayMs = autoRetryCount * 1500L
+        isStickyStatusNotice = false
         _uiState.update {
             it.copy(
                 isBuffering = true,
-                statusNotice = notice,
+                statusNotice = StremioUrlUtils.maskSensitiveText(notice),
                 errorMessage = null,
             )
         }
@@ -949,6 +1215,7 @@ class PlayerViewModel(
             delay(delayMs)
             player.prepare()
             player.play()
+            startStartupTimeout()
         }
     }
 
@@ -984,14 +1251,38 @@ class PlayerViewModel(
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FAILED ->
                 "Video or audio decoder failed on this stream."
-            else -> error.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Playback failed. Tap Retry to try again."
+            else -> {
+                val safeMsg = error.localizedMessage?.let { StremioUrlUtils.maskSensitiveText(it) }
+                    ?.takeIf { it.isNotBlank() }
+                safeMsg ?: "Playback failed. Tap Retry to try again."
+            }
+        }
+    }
+
+    private fun showTimedStatusNotice(message: String) {
+        val masked = StremioUrlUtils.maskSensitiveText(message)
+        if (masked.isBlank()) return
+        isStickyStatusNotice = true
+        statusNoticeJob?.cancel()
+        _uiState.update { it.copy(statusNotice = masked) }
+        statusNoticeJob = viewModelScope.launch {
+            delay(STATUS_NOTICE_DURATION_MS)
+            isStickyStatusNotice = false
+            _uiState.update { current ->
+                if (current.statusNotice == masked) {
+                    current.copy(statusNotice = null)
+                } else {
+                    current
+                }
+            }
         }
     }
 
     private fun updateTrackOptions(tracks: Tracks) {
         val audioList = mutableListOf<TrackOption>()
+        val audioMimeById = mutableMapOf<String, String>()
         val subtitleList = mutableListOf<TrackOption>()
+        val subtitleLangTagById = mutableMapOf<String, String>()
 
         for ((groupIdx, group) in tracks.groups.withIndex()) {
             for (trackIdx in 0 until group.length) {
@@ -1000,53 +1291,106 @@ class PlayerViewModel(
                 val supported = group.isTrackSupported(trackIdx)
                 when (group.type) {
                     C.TRACK_TYPE_AUDIO -> {
-                        val langName = format.language?.let {
-                            java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
-                        }
-                        val baseLabel = format.label?.takeIf { it.isNotBlank() }
+                        val langCode = format.language.orEmpty()
+                        val langName = langCode.takeIf { it.isNotBlank() }?.let {
+                            Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
+                        }.orEmpty().ifBlank { "Unknown" }
+                        val codecName = formatAudioCodec(format.sampleMimeType, format.codecs)
+                        val channelTag = formatChannelCount(format.channelCount)
+                        val baseLabel = format.label?.let { StremioUrlUtils.maskSensitiveText(it) }
+                            ?.takeIf { it.isNotBlank() }
                             ?: langName
-                            ?: "Audio ${audioList.size + 1}"
-                        val channelTag = when (format.channelCount) {
-                            1 -> "Mono"
-                            2 -> "Stereo"
-                            6 -> "5.1"
-                            8 -> "7.1"
-                            else -> null
-                        }
-                        val fullLabel = if (channelTag != null && !baseLabel.contains(channelTag)) {
-                            "$baseLabel ($channelTag)"
-                        } else {
-                            baseLabel
-                        }
+                        val metaSummary = listOf(codecName, channelTag).filter { it.isNotBlank() }.joinToString(" • ")
+                        val fullLabel = if (metaSummary.isNotBlank()) "$baseLabel ($metaSummary)" else baseLabel
+                        val trackId = "a_${groupIdx}_$trackIdx"
+                        audioMimeById[trackId] = format.sampleMimeType.orEmpty()
                         audioList.add(
                             TrackOption(
-                                id = "a_${groupIdx}_$trackIdx",
+                                id = trackId,
                                 label = fullLabel,
                                 mediaTrackGroup = group.mediaTrackGroup,
                                 trackIndex = trackIdx,
                                 isSelected = selected,
                                 isSupported = supported,
+                                language = langName,
+                                codec = codecName,
+                                channelCountText = channelTag.ifBlank { "Unknown ch" },
                             ),
                         )
                     }
                     C.TRACK_TYPE_TEXT -> {
-                        val langName = format.language?.let {
-                            java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
-                        }
-                        val fullLabel = format.label?.takeIf { it.isNotBlank() }
-                            ?: langName
+                        val langCode = format.language.orEmpty()
+                        val langName = langCode.takeIf { it.isNotBlank() }?.let {
+                            Locale.forLanguageTag(it).displayLanguage.ifBlank { it }
+                        }.orEmpty()
+                        val safeLabel = format.label?.let { StremioUrlUtils.maskSensitiveText(it) }
+                            ?.takeIf { it.isNotBlank() }
+                        val fullLabel = safeLabel
+                            ?: langName.ifBlank { null }
                             ?: "Subtitles ${subtitleList.size + 1}"
+                        val trackId = "s_${groupIdx}_$trackIdx"
+                        subtitleLangTagById[trackId] = langCode
                         subtitleList.add(
                             TrackOption(
-                                id = "s_${groupIdx}_$trackIdx",
+                                id = trackId,
                                 label = fullLabel,
                                 mediaTrackGroup = group.mediaTrackGroup,
                                 trackIndex = trackIdx,
                                 isSelected = selected,
                                 isSupported = supported,
+                                language = langName,
                             ),
                         )
                     }
+                }
+            }
+        }
+
+        // If default/selected audio track is unsupported (or none selected while supported tracks exist), switch to best supported track
+        if (audioList.isNotEmpty() && !hasPerformedAudioFallback) {
+            val selectedAudio = audioList.firstOrNull { it.isSelected }
+            val needsFallback = (selectedAudio != null && !selectedAudio.isSupported) ||
+                (selectedAudio == null && !hasExplicitAudioOverride && audioList.any { it.isSupported })
+            if (needsFallback) {
+                val bestSupported = audioList
+                    .filter { it.isSupported }
+                    .maxByOrNull { option -> audioCodecPriorityScore(audioMimeById[option.id].orEmpty()) }
+                if (bestSupported != null && !bestSupported.isSelected) {
+                    hasPerformedAudioFallback = true
+                    val overrideParams = player.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .setOverrideForType(
+                            TrackSelectionOverride(bestSupported.mediaTrackGroup, bestSupported.trackIndex),
+                        )
+                        .build()
+                    player.trackSelectionParameters = overrideParams
+                    showTimedStatusNotice(
+                        appContext.getString(R.string.player_audio_fallback_notice, bestSupported.label),
+                    )
+                }
+            }
+        }
+
+        // Apply preferred subtitle language once on initial tracks load if configured
+        val preferredSub = currentPreferredSubtitleLang.trim().lowercase()
+        if (!hasAppliedInitialPreferredSubtitle && subtitleList.isNotEmpty()) {
+            hasAppliedInitialPreferredSubtitle = true
+            if (preferredSub.isNotEmpty() && preferredSub != "none" && subtitleList.none { it.isSelected }) {
+                val matchingSub = subtitleList.firstOrNull { option ->
+                    val rawLang = subtitleLangTagById[option.id].orEmpty()
+                    matchesLanguageCode(rawLang, preferredSub) ||
+                        matchesLanguageCode(option.language, preferredSub) ||
+                        matchesLanguageCode(option.label, preferredSub)
+                }
+                if (matchingSub != null) {
+                    val overrideParams = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setOverrideForType(
+                            TrackSelectionOverride(matchingSub.mediaTrackGroup, matchingSub.trackIndex),
+                        )
+                        .build()
+                    player.trackSelectionParameters = overrideParams
                 }
             }
         }
@@ -1060,6 +1404,67 @@ class PlayerViewModel(
                 subtitleTracks = subtitleList,
                 subtitlesDisabled = textDisabled,
             )
+        }
+    }
+
+    private fun formatAudioCodec(mimeType: String?, codecs: String?): String {
+        val normalized = mimeType?.lowercase().orEmpty()
+        return when (normalized) {
+            MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            MimeTypes.AUDIO_E_AC3_JOC -> "E-AC3 JOC (Atmos)"
+            MimeTypes.AUDIO_E_AC3 -> "E-AC3"
+            MimeTypes.AUDIO_AC3 -> "AC3"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_DTS -> "DTS"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
+            MimeTypes.AUDIO_MPEG -> "MP3"
+            MimeTypes.AUDIO_RAW -> "PCM"
+            else -> codecs?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+                ?: normalized.removePrefix("audio/").ifBlank { "Audio" }.uppercase(Locale.ROOT)
+        }
+    }
+
+    private fun formatChannelCount(channelCount: Int): String = when {
+        channelCount == 1 -> "Mono"
+        channelCount == 2 -> "Stereo"
+        channelCount == 6 -> "5.1"
+        channelCount == 8 -> "7.1"
+        channelCount > 0 -> "${channelCount}ch"
+        else -> ""
+    }
+
+    private fun audioCodecPriorityScore(mimeType: String): Int = when (mimeType.lowercase()) {
+        MimeTypes.AUDIO_TRUEHD -> 80
+        MimeTypes.AUDIO_E_AC3_JOC -> 70
+        MimeTypes.AUDIO_E_AC3 -> 60
+        MimeTypes.AUDIO_AC3 -> 50
+        MimeTypes.AUDIO_DTS_HD -> 45
+        MimeTypes.AUDIO_DTS -> 40
+        MimeTypes.AUDIO_OPUS -> 30
+        MimeTypes.AUDIO_AAC -> 20
+        else -> 10
+    }
+
+    private fun matchesLanguageCode(candidate: String, preferred: String): Boolean {
+        val normCandidate = candidate.trim().lowercase(Locale.ROOT)
+        if (normCandidate.isEmpty() || preferred.isEmpty()) return false
+        if (normCandidate == preferred || normCandidate.startsWith("$preferred-")) return true
+        val aliases = when (preferred) {
+            "en" -> listOf("en", "eng", "english")
+            "es" -> listOf("es", "spa", "spanish", "español")
+            "fr" -> listOf("fr", "fra", "fre", "french", "français")
+            "de" -> listOf("de", "deu", "ger", "german", "deutsch")
+            "it" -> listOf("it", "ita", "italian", "italiano")
+            "pt" -> listOf("pt", "por", "portuguese", "português")
+            else -> listOf(preferred)
+        }
+        return aliases.any { alias ->
+            normCandidate == alias ||
+                normCandidate.startsWith("$alias ") ||
+                normCandidate.contains("($alias)") ||
+                normCandidate.startsWith("$alias-")
         }
     }
 
@@ -1093,6 +1498,8 @@ class PlayerViewModel(
         groupDebounceJob?.cancel()
         visibleNowNextJob?.cancel()
         retryJob?.cancel()
+        startupTimeoutJob?.cancel()
+        statusNoticeJob?.cancel()
         channelObserverJob?.cancel()
         channelListJob?.cancel()
         vodProgressJob?.cancel()

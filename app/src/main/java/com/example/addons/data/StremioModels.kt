@@ -270,7 +270,16 @@ data class StremioStream(
     val requestHeaders: Map<String, String> = emptyMap(),
     val subtitles: List<StremioSubtitleTrack> = emptyList(),
     val qualityTags: List<String> = emptyList(),
+    val parsedSizeBytes: Long? = null,
+    val resolutionRank: Int = 0,
 ) {
+    val hasHdrOrDv: Boolean
+        get() = qualityTags.any {
+            it.contains("HDR", ignoreCase = true) ||
+                it.contains("DV", ignoreCase = true) ||
+                it.contains("Dolby", ignoreCase = true)
+        }
+
     val isTorrentStream: Boolean
         get() = !infoHash.isNullOrBlank() ||
             MagnetUriParser.isMagnetUri(url) ||
@@ -354,6 +363,10 @@ data class RegisteredAddon(
 )
 
 private val URL_REDACT_REGEX = Regex("(?:https?|stremio)://\\S+|magnet:\\?\\S+", RegexOption.IGNORE_CASE)
+private val SENSITIVE_KEY_VALUE_REGEX = Regex(
+    "\\b(api[_-]?key|token|access[_-]?token|auth|secret|password|pass|key|rd_key|realdebrid)=([^\\s&\"',;]+)",
+    RegexOption.IGNORE_CASE,
+)
 
 object StremioUrlUtils {
     fun normalizeManifestUrl(rawInput: String): String {
@@ -417,8 +430,17 @@ object StremioUrlUtils {
         }.getOrDefault("").ifBlank { "unknown" }
     }
 
+    fun maskSensitiveText(text: String): String {
+        if (text.isBlank()) return text
+        return text
+            .replace(URL_REDACT_REGEX, "[redacted]")
+            .replace(SENSITIVE_KEY_VALUE_REGEX) { match ->
+                "${match.groupValues[1]}=[redacted]"
+            }
+    }
+
     fun sanitizeErrorMessage(throwable: Throwable, domain: String): String {
-        val raw = throwable.message?.replace(URL_REDACT_REGEX, "[addon]")?.trim().orEmpty()
+        val raw = throwable.message?.let { maskSensitiveText(it) }?.trim().orEmpty()
         return when {
             raw.contains("timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ->
                 "$domain timed out (8s limit)."

@@ -34,11 +34,18 @@ enum class BufferSizePreset(
         bufferForPlaybackMs = 5_000,
         bufferForPlaybackAfterRebufferMs = 10_000,
     ),
+    LARGE_HIGH_BITRATE(
+        minBufferMs = 60_000,
+        maxBufferMs = 120_000,
+        bufferForPlaybackMs = 10_000,
+        bufferForPlaybackAfterRebufferMs = 15_000,
+    ),
 }
 
 data class PlaybackSettings(
     val customUserAgent: String = "",
     val bufferSize: BufferSizePreset = BufferSizePreset.MEDIUM,
+    val preferredSubtitleLanguage: String = "",
 )
 
 class PlaybackSettingsRepository(
@@ -46,6 +53,7 @@ class PlaybackSettingsRepository(
 ) {
     private val keyUserAgent = stringPreferencesKey("custom_user_agent")
     private val keyBufferSize = stringPreferencesKey("buffer_size")
+    private val keySubtitleLang = stringPreferencesKey("preferred_subtitle_lang")
 
     val settings: Flow<PlaybackSettings> = context.playbackDataStore.data.map { prefs ->
         val bufferName = prefs[keyBufferSize]
@@ -54,6 +62,7 @@ class PlaybackSettingsRepository(
         PlaybackSettings(
             customUserAgent = prefs[keyUserAgent].orEmpty(),
             bufferSize = preset,
+            preferredSubtitleLanguage = prefs[keySubtitleLang].orEmpty(),
         )
     }
 
@@ -69,6 +78,13 @@ class PlaybackSettingsRepository(
     suspend fun setBufferSize(preset: BufferSizePreset) {
         context.playbackDataStore.edit { prefs ->
             prefs[keyBufferSize] = preset.name
+        }
+    }
+
+    suspend fun setPreferredSubtitleLanguage(lang: String) {
+        val clean = lang.trim().lowercase()
+        context.playbackDataStore.edit { prefs ->
+            prefs[keySubtitleLang] = clean
         }
     }
 }
