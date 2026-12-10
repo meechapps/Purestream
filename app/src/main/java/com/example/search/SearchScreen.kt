@@ -38,9 +38,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +62,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.live.ChannelLogo
 import com.example.ui.components.PureStreamTextField
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
@@ -86,9 +90,26 @@ fun SearchScreen(
         )
     }
 
+    var initialFocusApplied by remember { mutableStateOf(false) }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+
+    DisposableEffect(searchFocusRequester) {
+        tvFocusRegistry.contentEntryFocusRequester = searchFocusRequester
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === searchFocusRequester) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode) {
-        if (tvModeState.isTvMode) {
-            searchFocusRequester.requestFocusSafely()
+        if (!tvModeState.isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
+        if (searchFocusRequester.requestFocusSafely()) {
+            initialFocusApplied = true
         }
     }
 

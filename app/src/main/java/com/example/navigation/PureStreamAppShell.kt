@@ -120,7 +120,13 @@ import com.example.settings.SettingsScreen
 import com.example.settings.SettingsViewModel
 import com.example.settings.StreamingServerSettingsScreen
 import com.example.settings.StreamingServerSettingsViewModel
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.zIndex
 import com.example.settings.data.AppearanceSettings
+import com.example.settings.data.DeveloperSettings
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalSidePanelAlpha
 import com.example.ui.theme.LocalTvFocusMemory
@@ -147,6 +153,9 @@ fun PureStreamAppShell(
     val tvModeState = LocalTvModeState.current
     val appearanceSettings by appContainer.appearanceSettingsRepository.settings.collectAsStateWithLifecycle(
         initialValue = AppearanceSettings(),
+    )
+    val developerSettings by appContainer.developerSettingsRepository.settings.collectAsStateWithLifecycle(
+        initialValue = DeveloperSettings(),
     )
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -244,7 +253,32 @@ fun PureStreamAppShell(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    val nativeKeyCode = keyEvent.nativeKeyEvent.keyCode
+                    val isDpad = when (nativeKeyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_UP,
+                        AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                        AndroidKeyEvent.KEYCODE_ENTER,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                        AndroidKeyEvent.KEYCODE_BACK,
+                        AndroidKeyEvent.KEYCODE_MENU -> true
+                        else -> false
+                    }
+                    if (isDpad) {
+                        tvFocusRegistry.notifyUserMovedFocus()
+                        android.util.Log.d(
+                            "PureStreamTV",
+                            "D-pad key press: ${AndroidKeyEvent.keyCodeToString(nativeKeyCode)}"
+                        )
+                    }
+                }
+                false
+            },
     ) {
         val safeHorizontalMargin = if (tvModeState.isTvMode) maxWidth * 0.05f else 0.dp
         val safeVerticalMargin = if (tvModeState.isTvMode) maxHeight * 0.05f else 0.dp
@@ -270,6 +304,10 @@ fun PureStreamAppShell(
         val showTvNavRail = showTopLevelChrome &&
             resolvedTvModeState.isTvMode &&
             (!isCurrentImmersiveOnTv || isImmersiveSidebarRevealed)
+
+        LaunchedEffect(activeTopLevelDestination, railFocusRequesters[activeTopLevelDestination]) {
+            tvFocusRegistry.activeRailFocusRequester = railFocusRequesters[activeTopLevelDestination]
+        }
 
         CompositionLocalProvider(
             LocalAdaptiveLayoutInfo provides adaptiveInfo,
@@ -415,9 +453,7 @@ fun PureStreamAppShell(
                             exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .focusProperties { canFocus = showTvNavRail },
+                                modifier = Modifier.fillMaxHeight(),
                             ) {
                                 TvCollapsingNavRail(
                                     destinations = destinations,
@@ -539,6 +575,37 @@ fun PureStreamAppShell(
                     onChannelChipClick = assistantViewModel::onChannelChipClicked,
                 )
             }
+
+            if (developerSettings.showFocusDebug) {
+                FocusDebugOverlay(focusedItemName = tvFocusRegistry.focusedItemName)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusDebugOverlay(
+    focusedItemName: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = 16.dp, start = 16.dp)
+            .zIndex(9999f),
+        contentAlignment = Alignment.TopStart,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color.Black.copy(alpha = 0.85f),
+            border = BorderStroke(1.dp, Color(0xFF76FF03)),
+        ) {
+            Text(
+                text = "Focus: ${focusedItemName ?: "(none)"}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color(0xFF76FF03),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
     }
 }
@@ -554,6 +621,7 @@ private fun TvCollapsingNavRail(
     onAssistantClick: () -> Unit,
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
     LaunchedEffect(focusOnRevealDestination) {
@@ -599,6 +667,13 @@ private fun TvCollapsingNavRail(
                 val selected = isDestinationSelected(destination)
                 val label = stringResource(destination.labelResId)
                 val requester = railFocusRequesters[destination]
+                val itemModifier = Modifier
+                    .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+                    .focusProperties {
+                        tvFocusRegistry.contentEntryFocusRequester?.let { entryRequester ->
+                            right = entryRequester
+                        }
+                    }
                 TvNavRailItem(
                     icon = if (selected) destination.selectedIcon else destination.unselectedIcon,
                     label = label,
@@ -606,7 +681,7 @@ private fun TvCollapsingNavRail(
                     expanded = isExpanded,
                     onClick = { onDestinationClick(destination) },
                     testTag = destination.testTag,
-                    modifier = if (requester != null) Modifier.focusRequester(requester) else Modifier,
+                    modifier = itemModifier,
                 )
             }
 
@@ -620,6 +695,11 @@ private fun TvCollapsingNavRail(
                     expanded = isExpanded,
                     onClick = onAssistantClick,
                     testTag = "tv_nav_assistant",
+                    modifier = Modifier.focusProperties {
+                        tvFocusRegistry.contentEntryFocusRequester?.let { entryRequester ->
+                            right = entryRequester
+                        }
+                    },
                 )
             }
         }

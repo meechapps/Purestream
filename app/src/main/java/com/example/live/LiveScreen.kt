@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -74,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,6 +97,7 @@ import com.example.live.data.FAVORITES_GROUP_KEY
 import com.example.live.data.RECENTS_GROUP_KEY
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.RegisterTvInitialFocus
@@ -491,31 +494,58 @@ private fun GroupListPane(
     val allChannelsFocusRequester = remember { FocusRequester() }
     val firstGroupFocusRequester = remember { FocusRequester() }
     val favoritesFocusRequester = remember { FocusRequester() }
-    val activeInitialRequester = when {
+    val selectedGroupFocusRequester = remember { FocusRequester() }
+
+    val activeSelectedOrInitialRequester = when {
+        selectedGroupKey == ALL_CHANNELS_GROUP_KEY && showAllChannels -> allChannelsFocusRequester
+        selectedGroupKey == FAVORITES_GROUP_KEY && showFavorites -> favoritesFocusRequester
+        selectedGroupKey != null && groups.any { it.groupTitle == selectedGroupKey } -> selectedGroupFocusRequester
         showAllChannels -> allChannelsFocusRequester
         groups.isNotEmpty() -> firstGroupFocusRequester
         showFavorites -> favoritesFocusRequester
         else -> null
     }
     val activeInitialLabel = when {
+        selectedGroupKey == ALL_CHANNELS_GROUP_KEY -> "group_row_all"
+        selectedGroupKey == FAVORITES_GROUP_KEY -> "group_row_favorites"
+        selectedGroupKey != null -> "group_row_$selectedGroupKey"
         showAllChannels -> "group_row_all"
         groups.isNotEmpty() -> "group_row_${groups.first().groupTitle}"
         showFavorites -> "group_row_favorites"
         else -> "live_groups"
     }
 
-    if (activeInitialRequester != null) {
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    var initialFocusApplied by remember { mutableStateOf(false) }
+
+    DisposableEffect(activeSelectedOrInitialRequester) {
+        tvFocusRegistry.contentEntryFocusRequester = activeSelectedOrInitialRequester
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === activeSelectedOrInitialRequester) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
+    }
+
+    if (activeSelectedOrInitialRequester != null) {
         RegisterTvInitialFocus(
             key = "live_group_pane",
-            focusRequester = activeInitialRequester,
+            focusRequester = activeSelectedOrInitialRequester,
             label = activeInitialLabel,
             enabled = isTvMode,
         )
     }
 
-    LaunchedEffect(isTvMode, totalChannelCount, groups.size, showAllChannels, showFavorites) {
-        if (!isTvMode) return@LaunchedEffect
-        activeInitialRequester?.requestFocusSafely()
+    LaunchedEffect(isTvMode, activeSelectedOrInitialRequester) {
+        if (!isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
+        val requester = activeSelectedOrInitialRequester ?: return@LaunchedEffect
+        if (requester.requestFocusSafely()) {
+            initialFocusApplied = true
+        }
     }
 
     LaunchedEffect(listState) {
@@ -526,7 +556,14 @@ private fun GroupListPane(
             }
     }
 
-    Column(modifier = modifier) {
+    val railFocusRequester = tvFocusRegistry.activeRailFocusRequester
+    Column(
+        modifier = modifier.focusProperties {
+            if (railFocusRequester != null) {
+                left = railFocusRequester
+            }
+        },
+    ) {
         SearchBox(
             query = searchQuery,
             placeholder = stringResource(R.string.live_search_groups_hint),
@@ -609,18 +646,20 @@ private fun GroupListPane(
                     items = groups,
                     key = { it.groupTitle },
                 ) { group ->
+                    val isSelected = selectedGroupKey == group.groupTitle
+                    val isFirstGroup = !showAllChannels && groups.firstOrNull()?.groupTitle == group.groupTitle
                     GroupRow(
                         title = group.groupTitle,
                         channelCount = group.channelCount,
                         icon = Icons.Outlined.Folder,
                         iconTint = MaterialTheme.colorScheme.tertiary,
-                        isSelected = selectedGroupKey == group.groupTitle,
+                        isSelected = isSelected,
                         onClick = { onSelectGroup(group.groupTitle) },
                         testTag = "group_row_${group.groupTitle}",
-                        modifier = if (!showAllChannels && groups.firstOrNull()?.groupTitle == group.groupTitle) {
-                            Modifier.focusRequester(firstGroupFocusRequester)
-                        } else {
-                            Modifier
+                        modifier = when {
+                            isSelected -> Modifier.focusRequester(selectedGroupFocusRequester)
+                            isFirstGroup -> Modifier.focusRequester(firstGroupFocusRequester)
+                            else -> Modifier
                         },
                     )
                 }
@@ -641,6 +680,8 @@ private fun GroupRow(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    val railFocusRequester = tvFocusRegistry.activeRailFocusRequester
     Surface(
         onClick = onClick,
         shape = cardShape,
@@ -657,6 +698,11 @@ private fun GroupRow(
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .focusProperties {
+                if (railFocusRequester != null) {
+                    left = railFocusRequester
+                }
+            }
             .tvFocusStyle(shape = cardShape, focusLabel = testTag)
             .testTag(testTag),
     ) {
@@ -760,12 +806,23 @@ private fun ChannelListPane(
         )
     }
 
-    LaunchedEffect(isTvMode, hasRestoredChannel, restoredFocusChannelKey, showBackButton, firstChannel?.id) {
-        if (!isTvMode) return@LaunchedEffect
+    var initialFocusApplied by remember { mutableStateOf(false) }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+
+    LaunchedEffect(isTvMode, hasRestoredChannel, firstChannel?.id) {
+        if (!isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
         if (hasRestoredChannel) {
-            restoredFocusRequester.requestFocusSafely()
+            if (restoredFocusRequester.requestFocusSafely()) {
+                initialFocusApplied = true
+            }
         } else if (showBackButton && firstChannel != null) {
-            firstChannelFocusRequester.requestFocusSafely()
+            if (firstChannelFocusRequester.requestFocusSafely()) {
+                initialFocusApplied = true
+            }
         }
     }
 

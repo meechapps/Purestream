@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -88,6 +90,7 @@ import com.example.core.database.ProviderVodIdUtils
 import com.example.core.database.VodLibraryEntity
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
@@ -138,18 +141,39 @@ fun VodScreen(
             )
         }
     }
+    var initialFocusApplied by remember { mutableStateOf(false) }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+
+    DisposableEffect(modeHomeFocusRequester) {
+        tvFocusRegistry.contentEntryFocusRequester = modeHomeFocusRequester
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === modeHomeFocusRequester) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
+    }
 
     LaunchedEffect(tvModeState.isTvMode, isEmptyRoot, uiState.isSettingUpBuiltInAddon, uiState.isLoadingHome) {
-        if (!tvModeState.isTvMode) return@LaunchedEffect
+        if (!tvModeState.isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
         if (isEmptyRoot && !uiState.isSettingUpBuiltInAddon) {
-            emptyFocusRequester.requestFocusSafely()
+            if (emptyFocusRequester.requestFocusSafely()) {
+                initialFocusApplied = true
+            }
         } else if (!isEmptyRoot && !uiState.isLoadingHome) {
             if (restoredPosterKey != null) {
-                if (!restoredPosterFocusRequester.requestFocusSafely()) {
-                    modeHomeFocusRequester.requestFocusSafely()
+                if (restoredPosterFocusRequester.requestFocusSafely()) {
+                    initialFocusApplied = true
+                } else if (modeHomeFocusRequester.requestFocusSafely()) {
+                    initialFocusApplied = true
                 }
             } else {
-                modeHomeFocusRequester.requestFocusSafely()
+                if (modeHomeFocusRequester.requestFocusSafely()) {
+                    initialFocusApplied = true
+                }
             }
         }
     }

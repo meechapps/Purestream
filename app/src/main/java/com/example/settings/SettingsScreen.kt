@@ -36,9 +36,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -51,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
 import com.example.streaming.StreamingServerStatus
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.requestFocusSafely
@@ -70,7 +75,9 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val tvModeState = LocalTvModeState.current
+    val tvFocusRegistry = LocalTvFocusRegistry.current
     val initialFocusRequester = remember { FocusRequester() }
+    var initialFocusApplied by rememberSaveable { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(18.dp)
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
@@ -81,9 +88,24 @@ fun SettingsScreen(
         enabled = tvModeState.isTvMode,
     )
 
+    DisposableEffect(tvFocusRegistry) {
+        tvFocusRegistry.contentEntryFocusRequester = initialFocusRequester
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === initialFocusRequester) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
+    }
+
     LaunchedEffect(tvModeState.isTvMode) {
-        if (tvModeState.isTvMode) {
-            initialFocusRequester.requestFocusSafely()
+        if (!tvModeState.isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
+        val requested = initialFocusRequester.requestFocusSafely()
+        if (requested) {
+            initialFocusApplied = true
         }
     }
 
@@ -641,6 +663,65 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .focusProperties { canFocus = false }
                                     .testTag("settings_force_tv_mode_switch"),
+                            )
+                        }
+                    }
+
+                    val showFocusDebug = uiState.developerSettings.showFocusDebug
+                    Surface(
+                        onClick = { viewModel.setShowFocusDebug(!showFocusDebug) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(RoundedCornerShape(14.dp), focusLabel = "settings_show_focus_debug_item")
+                            .testTag("settings_show_focus_debug_item"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                tint = if (showFocusDebug) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_show_focus_debug_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_show_focus_debug_summary),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = showFocusDebug,
+                                onCheckedChange = viewModel::setShowFocusDebug,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                                ),
+                                modifier = Modifier
+                                    .focusProperties { canFocus = false }
+                                    .testTag("settings_show_focus_debug_switch"),
                             )
                         }
                     }

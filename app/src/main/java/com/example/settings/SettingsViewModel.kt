@@ -111,6 +111,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setShowFocusDebug(enabled: Boolean) {
+        viewModelScope.launch {
+            developerSettingsRepository?.setShowFocusDebug(enabled)
+        }
+    }
+
     fun unhideAllChannels() {
         viewModelScope.launch {
             channelRepository?.unhideAllChannels()

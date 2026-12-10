@@ -202,12 +202,18 @@ fun GuideScreen(
         isGroupPanelOpen = true
     }
 
-    var hasAppliedInitialFocus by remember(
-        uiState.selectedGroupKey,
-        uiState.matchedOnly,
-        uiState.channels.isEmpty(),
-    ) {
+    var hasAppliedInitialFocus by remember {
         mutableStateOf(false)
+    }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+
+    DisposableEffect(initialCellFocusRequester) {
+        tvFocusRegistry.contentEntryFocusRequester = initialCellFocusRequester
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === initialCellFocusRequester) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
     }
 
     // Release preview player when host stops or leaves the Guide screen
@@ -278,8 +284,11 @@ fun GuideScreen(
         uiState.matchedOnly,
         uiState.totalChannelCount,
     ) {
-        if (!tvModeState.isTvMode || uiState.isLoadingChannels) return@LaunchedEffect
-        if (hasAppliedInitialFocus) return@LaunchedEffect
+        if (!tvModeState.isTvMode || uiState.isLoadingChannels || hasAppliedInitialFocus) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            hasAppliedInitialFocus = true
+            return@LaunchedEffect
+        }
         if (uiState.channels.isEmpty()) {
             if (emptyPlaylistsFocusRequester.requestFocusSafely()) {
                 hasAppliedInitialFocus = true

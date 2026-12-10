@@ -51,6 +51,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ import com.example.core.database.PlaylistType
 import com.example.guide.data.PlaylistGuideStats
 import com.example.guide.data.extractGuideDomain
 import com.example.ui.components.PureStreamTextField
+import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.RegisterTvInitialFocus
@@ -104,6 +106,8 @@ fun PlaylistsScreen(
     val playlistToRename = uiState.playlists.firstOrNull { it.id == playlistToRenameId }
     val playlistToGuideStatus = uiState.playlists.firstOrNull { it.id == playlistToGuideStatusId }
     val playlistToDelete = uiState.playlists.firstOrNull { it.id == playlistToDeleteId }
+    val tvFocusRegistry = LocalTvFocusRegistry.current
+    var initialFocusApplied by rememberSaveable { mutableStateOf(false) }
 
     if (tvModeState.isTvMode) {
         if (uiState.playlists.isEmpty()) {
@@ -121,12 +125,26 @@ fun PlaylistsScreen(
         }
     }
 
-    LaunchedEffect(tvModeState.isTvMode, uiState.playlists.isEmpty()) {
-        if (!tvModeState.isTvMode) return@LaunchedEffect
-        if (uiState.playlists.isEmpty()) {
-            emptyAddFocusRequester.requestFocusSafely()
-        } else {
-            addFabFocusRequester.requestFocusSafely()
+    DisposableEffect(tvFocusRegistry, uiState.playlists.isEmpty()) {
+        val target = if (uiState.playlists.isEmpty()) emptyAddFocusRequester else addFabFocusRequester
+        tvFocusRegistry.contentEntryFocusRequester = target
+        onDispose {
+            if (tvFocusRegistry.contentEntryFocusRequester === target) {
+                tvFocusRegistry.contentEntryFocusRequester = null
+            }
+        }
+    }
+
+    LaunchedEffect(tvModeState.isTvMode) {
+        if (!tvModeState.isTvMode || initialFocusApplied) return@LaunchedEffect
+        if (tvFocusRegistry.userMovedFocus || tvFocusRegistry.focusedItemName != null) {
+            initialFocusApplied = true
+            return@LaunchedEffect
+        }
+        val target = if (uiState.playlists.isEmpty()) emptyAddFocusRequester else addFabFocusRequester
+        val requested = target.requestFocusSafely()
+        if (requested) {
+            initialFocusApplied = true
         }
     }
 

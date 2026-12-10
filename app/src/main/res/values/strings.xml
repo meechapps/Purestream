@@ -318,6 +318,8 @@
     <string name="settings_developer_title">Developer</string>
     <string name="settings_force_tv_mode_title">Force TV mode</string>
     <string name="settings_force_tv_mode_summary">Enable Android TV layout for testing</string>
+    <string name="settings_show_focus_debug_title">Show focus debug</string>
+    <string name="settings_show_focus_debug_summary">Overlay label in top-left corner showing the focused item</string>
     <string name="settings_restore_hidden_channels">Restore hidden channels (%1$d)</string>
     <string name="live_hide_channel">Hide channel</string>
     <string name="live_channel_actions_title">Channel actions</string>

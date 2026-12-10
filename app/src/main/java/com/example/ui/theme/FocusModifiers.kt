@@ -78,8 +78,18 @@ class TvFocusRegistry {
     var focusedItemName by mutableStateOf<String?>(null)
         private set
 
+    var userMovedFocus by mutableStateOf(false)
+        private set
+
+    var contentEntryFocusRequester by mutableStateOf<FocusRequester?>(null)
+    var activeRailFocusRequester by mutableStateOf<FocusRequester?>(null)
+
     private var activeToken: Any? = null
     private val initialFocusStack = mutableStateListOf<InitialFocusEntry>()
+
+    fun notifyUserMovedFocus() {
+        userMovedFocus = true
+    }
 
     fun onItemFocused(token: Any, label: String) {
         activeToken = token
