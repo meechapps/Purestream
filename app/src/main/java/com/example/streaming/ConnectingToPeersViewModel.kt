@@ -295,6 +295,10 @@ class ConnectingToPeersViewModel(
                     posterUrl = spec.posterUrl,
                     streamName = spec.streamName.ifBlank { chosenFile.displayName },
                     resumePositionMs = effectiveResumeMs,
+                    sourceAddonId = spec.sourceAddonId,
+                    sourceAddonManifestId = spec.sourceAddonManifestId,
+                    sourceAddonName = spec.sourceAddonName,
+                    streamKey = spec.streamKey,
                 )
                 handedOffToPlayer = true
                 _readySessionEvents.trySend(vodSpec.sessionId)

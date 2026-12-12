@@ -13,6 +13,12 @@ import com.example.addons.data.StremioUrlUtils
 import com.example.core.database.ProviderVodIdUtils
 import com.example.core.database.VodLibraryDao
 import com.example.core.database.VodLibraryEntity
+import com.example.settings.data.HistorySettingsRepository
+import com.example.settings.data.PlaybackSettings
+import com.example.settings.data.PlaybackSettingsRepository
+import com.example.settings.data.StreamOrderPreference
+import com.example.streaming.TorrentLaunchSessionStore
+import com.example.streaming.TorrentLaunchSpec
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -100,12 +106,30 @@ private data class CachedAssistantStream(
     val addonSubtitles: List<StremioSubtitleTrack>,
 )
 
+sealed interface VodHistoryResumeOutcome {
+    data class VodSession(
+        val sessionId: String,
+        val title: String,
+        val subtitle: String,
+    ) : VodHistoryResumeOutcome
+
+    data class TorrentSession(
+        val torrentSessionId: String,
+        val title: String,
+        val subtitle: String,
+    ) : VodHistoryResumeOutcome
+
+    data object NotFound : VodHistoryResumeOutcome
+}
+
 class VodRepository(
     private val addonRepository: AddonRepository,
     private val httpClient: StremioHttpClient,
     private val vodLibraryDao: VodLibraryDao,
     private val playbackSessionStore: VodPlaybackSessionStore,
     private val providerVodRepository: ProviderVodRepository? = null,
+    private val playbackSettingsRepository: PlaybackSettingsRepository? = null,
+    private val historySettingsRepository: HistorySettingsRepository? = null,
 ) {
     private val itemLookupCache = ConcurrentHashMap<String, StremioMetaItem>()
     private val metaDetailsCache = ConcurrentHashMap<String, StremioMetaDetails>()
@@ -114,6 +138,9 @@ class VodRepository(
 
     fun observeContinueWatching(): Flow<List<VodLibraryEntity>> =
         vodLibraryDao.observeContinueWatching()
+
+    fun observeRecentPlaybackHistory(limit: Int = 20): Flow<List<VodLibraryEntity>> =
+        vodLibraryDao.observeRecentPlaybackHistory(limit)
 
     fun observeMyList(): Flow<List<VodLibraryEntity>> =
         vodLibraryDao.observeMyList()
@@ -151,6 +178,18 @@ class VodRepository(
         vodLibraryDao.clearContinueWatching(VodLibraryEntity.buildMetaKey(type, metaId))
     }
 
+    suspend fun removeFromPlaybackHistory(type: String, metaId: String) {
+        vodLibraryDao.clearContinueWatching(VodLibraryEntity.buildMetaKey(type, metaId))
+    }
+
+    suspend fun clearPlaybackHistory() {
+        vodLibraryDao.clearAllPlaybackHistory()
+    }
+
+    suspend fun prunePlaybackHistoryOlderThan(cutoffMs: Long) {
+        vodLibraryDao.prunePlaybackHistoryOlderThan(cutoffMs)
+    }
+
     suspend fun getTorrentResumePositionMs(infoHash: String, fileIdx: Int): Long {
         val cleanHash = infoHash.trim().lowercase()
         if (cleanHash.isEmpty() || fileIdx < 0) return 0L
@@ -162,6 +201,10 @@ class VodRepository(
         positionMs: Long,
         durationMs: Long,
     ) {
+        if (historySettingsRepository?.isHistoryPaused() == true) {
+            return
+        }
+
         val cleanHash = spec.torrentInfoHash?.trim()?.lowercase().orEmpty()
         val fileIdx = spec.torrentFileIdx
         val isTorrent = cleanHash.isNotEmpty() && fileIdx != null && fileIdx >= 0
@@ -185,11 +228,16 @@ class VodRepository(
         val safeDuration = durationMs.coerceAtLeast(0L)
         val finished = safeDuration > 0L && safePosition >= (safeDuration * 0.96).toLong()
         val now = System.currentTimeMillis()
-        val encodedSources = spec.torrentSources
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .joinToString("\n")
+        val safeStreamName = PlaybackHistorySanitizer.sanitizeText(spec.streamName)
+        val safeFilename = PlaybackHistorySanitizer.sanitizeFilename(spec.torrentFilename)
+        val safeAddonName = PlaybackHistorySanitizer.sanitizeText(spec.sourceAddonName)
+        val resolvedStreamKey = spec.streamKey.ifBlank {
+            if (isTorrent) {
+                PlaybackHistorySanitizer.buildTorrentKey(cleanHash, fileIdx)
+            } else {
+                existing?.streamKey.orEmpty()
+            }
+        }
 
         val updated = (existing ?: VodLibraryEntity(
             metaKey = key,
@@ -205,22 +253,26 @@ class VodRepository(
             lastEpisodeTitle = spec.episodeTitle,
             lastSeason = spec.season,
             lastEpisodeNumber = spec.episodeNumber,
-            lastStreamName = spec.streamName,
+            lastStreamName = safeStreamName,
             positionMs = if (finished) 0L else safePosition,
-            durationMs = if (finished) 0L else safeDuration,
-            lastWatchedAt = if (finished) 0L else now,
+            durationMs = if (safeDuration > 0L) safeDuration else (existing?.durationMs ?: 0L),
+            lastWatchedAt = now,
+            isCompleted = finished,
             torrentInfoHash = if (isTorrent) cleanHash else existing?.torrentInfoHash.orEmpty(),
             torrentFileIdx = if (isTorrent) fileIdx else existing?.torrentFileIdx,
-            torrentSources = if (isTorrent && encodedSources.isNotEmpty()) {
-                encodedSources
-            } else {
-                existing?.torrentSources.orEmpty()
-            },
-            torrentFilename = if (isTorrent && spec.torrentFilename.isNotBlank()) {
-                spec.torrentFilename
+            // Never store tracker URLs, passkeys, or magnet URIs in playback history.
+            torrentSources = "",
+            torrentFilename = if (safeFilename.isNotEmpty()) {
+                safeFilename
             } else {
                 existing?.torrentFilename.orEmpty()
             },
+            sourceAddonId = if (spec.sourceAddonId > 0L) spec.sourceAddonId else (existing?.sourceAddonId ?: 0L),
+            sourceAddonManifestId = spec.sourceAddonManifestId.ifBlank {
+                existing?.sourceAddonManifestId.orEmpty()
+            },
+            sourceAddonName = safeAddonName.ifBlank { existing?.sourceAddonName.orEmpty() },
+            streamKey = resolvedStreamKey.ifBlank { existing?.streamKey.orEmpty() },
         )
         vodLibraryDao.upsert(updated)
     }
@@ -702,6 +754,10 @@ class VodRepository(
             )
         }
 
+        val playbackSettings = playbackSettingsRepository?.getSettings() ?: PlaybackSettings()
+        val showTorrentStreams = playbackSettings.showTorrentStreams
+        val streamOrder = playbackSettings.streamOrder
+
         val streamTasks = streamAddons.map { (entity, _) ->
             async {
                 try {
@@ -711,8 +767,13 @@ class VodRepository(
                         manifestUrl = entity.manifestUrl,
                         type = type,
                         id = targetId,
-                    )
-                    val sortedStreams = streams.sortedBy { it.streamSortPriority }
+                    ).map { it.copy(addonManifestId = entity.manifestId) }
+                    val visibleStreams = if (showTorrentStreams) {
+                        streams
+                    } else {
+                        streams.filterNot { it.isTorrentOnly }
+                    }
+                    val sortedStreams = sortStreamsForPreference(visibleStreams, streamOrder)
                     AddonStreamsGroup(
                         addonId = entity.id,
                         addonName = entity.name,
@@ -764,7 +825,19 @@ class VodRepository(
 
         val sortedAddonGroups = streamResults
             .map { it.first }
-            .sortedBy { grp -> grp.streams.minOfOrNull { it.streamSortPriority } ?: Int.MAX_VALUE }
+            .sortedBy { grp ->
+                when (streamOrder) {
+                    StreamOrderPreference.DIRECT_FIRST -> grp.streams.minOfOrNull { it.streamSortPriority } ?: Int.MAX_VALUE
+                    StreamOrderPreference.TORRENT_FIRST -> grp.streams.minOfOrNull { stream ->
+                        when {
+                            stream.isTorrentStream -> 0
+                            stream.isDirectPlayable -> 1
+                            else -> 2
+                        }
+                    } ?: Int.MAX_VALUE
+                    StreamOrderPreference.MIXED_BY_QUALITY -> -(grp.streams.maxOfOrNull { it.resolutionRank } ?: -1)
+                }
+            }
 
         val finalGroups = buildList {
             if (providerGroup != null) add(providerGroup)
@@ -848,6 +921,7 @@ class VodRepository(
                 val altSubs = (altStream.subtitles + addonSubtitles)
                     .filter { it.url.isNotBlank() }
                     .distinctBy { it.url }
+                val altKey = PlaybackHistorySanitizer.buildStreamKey(altStream, details.id, episodeId)
                 playbackSessionStore.createSession { altId ->
                     VodPlaybackLaunchSpec(
                         sessionId = altId,
@@ -862,12 +936,22 @@ class VodRepository(
                         season = selectedVideo?.season,
                         episodeNumber = selectedVideo?.episode,
                         posterUrl = details.posterUrl,
-                        streamName = altStream.displayHeadline,
+                        streamName = PlaybackHistorySanitizer.sanitizeText(altStream.displayHeadline),
                         subtitles = altSubs,
                         resumePositionMs = resumePositionMs,
+                        torrentFilename = PlaybackHistorySanitizer.sanitizeFilename(altStream.filename),
+                        sourceAddonId = altStream.addonId,
+                        sourceAddonManifestId = altStream.addonManifestId,
+                        sourceAddonName = PlaybackHistorySanitizer.sanitizeText(altStream.addonName),
+                        streamKey = altKey,
                     )
                 }
             }
+
+        val resolvedStreamKey = PlaybackHistorySanitizer.buildStreamKey(stream, details.id, episodeId)
+        val safeFilename = PlaybackHistorySanitizer.sanitizeFilename(stream.filename)
+        val safeStreamName = PlaybackHistorySanitizer.sanitizeText(stream.displayHeadline)
+        val safeAddonName = PlaybackHistorySanitizer.sanitizeText(stream.addonName)
 
         return playbackSessionStore.createSession { sessionId ->
             VodPlaybackLaunchSpec(
@@ -883,10 +967,15 @@ class VodRepository(
                 season = selectedVideo?.season,
                 episodeNumber = selectedVideo?.episode,
                 posterUrl = details.posterUrl,
-                streamName = stream.displayHeadline,
+                streamName = safeStreamName,
                 subtitles = mergedSubtitles,
                 resumePositionMs = resumePositionMs,
+                torrentFilename = safeFilename,
                 alternateStreamSessionIds = alternateSpecs.map { it.sessionId },
+                sourceAddonId = stream.addonId,
+                sourceAddonManifestId = stream.addonManifestId,
+                sourceAddonName = safeAddonName,
+                streamKey = resolvedStreamKey,
             )
         }
     }
@@ -908,7 +997,18 @@ class VodRepository(
         posterUrl: String,
         streamName: String,
         resumePositionMs: Long,
+        sourceAddonId: Long = 0L,
+        sourceAddonManifestId: String = "",
+        sourceAddonName: String = "",
+        streamKey: String = "",
     ): VodPlaybackLaunchSpec {
+        val cleanHash = infoHash.trim().lowercase()
+        val safeFilename = PlaybackHistorySanitizer.sanitizeFilename(filename)
+        val safeStreamName = PlaybackHistorySanitizer.sanitizeText(streamName)
+        val safeAddonName = PlaybackHistorySanitizer.sanitizeText(sourceAddonName)
+        val resolvedStreamKey = streamKey.ifBlank {
+            PlaybackHistorySanitizer.buildTorrentKey(cleanHash, fileIdx)
+        }
         return playbackSessionStore.createSession { sessionId ->
             VodPlaybackLaunchSpec(
                 sessionId = sessionId,
@@ -922,14 +1022,218 @@ class VodRepository(
                 season = season,
                 episodeNumber = episodeNumber,
                 posterUrl = posterUrl,
-                streamName = streamName,
+                streamName = safeStreamName,
                 resumePositionMs = resumePositionMs,
-                torrentInfoHash = infoHash.trim().lowercase(),
+                torrentInfoHash = cleanHash,
                 torrentFileIdx = fileIdx,
                 torrentSources = sources,
-                torrentFilename = filename,
+                torrentFilename = safeFilename,
+                sourceAddonId = sourceAddonId,
+                sourceAddonManifestId = sourceAddonManifestId,
+                sourceAddonName = safeAddonName,
+                streamKey = resolvedStreamKey,
             )
         }
+    }
+
+    suspend fun resumeFromHistoryEntity(
+        entry: VodLibraryEntity,
+        streamingServerConnected: Boolean = false,
+        torrentSessionStore: TorrentLaunchSessionStore? = null,
+    ): VodHistoryResumeOutcome {
+        val playbackSettings = playbackSettingsRepository?.getSettings() ?: PlaybackSettings()
+        if (entry.type == VodLibraryEntity.TYPE_TORRENT) {
+            if (playbackSettings.showTorrentStreams &&
+                streamingServerConnected &&
+                torrentSessionStore != null &&
+                entry.torrentInfoHash.isNotBlank() &&
+                entry.torrentFileIdx != null
+            ) {
+                val launchSpec = torrentSessionStore.createSession { sessionId ->
+                    TorrentLaunchSpec(
+                        sessionId = sessionId,
+                        infoHash = entry.torrentInfoHash,
+                        explicitFileIdx = entry.torrentFileIdx,
+                        useExactFileIndex = true,
+                        sources = emptyList(),
+                        filenameHint = entry.torrentFilename.ifBlank { entry.lastStreamName }.ifBlank { null },
+                        title = entry.name,
+                        subtitle = entry.torrentFilename.ifBlank { entry.lastStreamName },
+                        metaId = entry.metaId,
+                        metaType = entry.type,
+                        episodeId = entry.lastEpisodeId.ifBlank { entry.metaId },
+                        episodeTitle = entry.lastEpisodeTitle,
+                        season = entry.lastSeason,
+                        episodeNumber = entry.lastEpisodeNumber,
+                        posterUrl = entry.posterUrl,
+                        streamName = entry.lastStreamName,
+                        resumePositionMs = entry.positionMs,
+                        isMagnetLaunch = true,
+                        sourceAddonId = entry.sourceAddonId,
+                        sourceAddonManifestId = entry.sourceAddonManifestId,
+                        sourceAddonName = entry.sourceAddonName,
+                        streamKey = entry.streamKey,
+                    )
+                }
+                return VodHistoryResumeOutcome.TorrentSession(
+                    torrentSessionId = launchSpec.sessionId,
+                    title = launchSpec.title,
+                    subtitle = launchSpec.subtitle,
+                )
+            }
+            return VodHistoryResumeOutcome.NotFound
+        }
+
+        val details = getMetaDetails(type = entry.type, metaId = entry.metaId)
+        val isEpisodeTarget = entry.type.equals("series", ignoreCase = true) ||
+            (entry.lastSeason != null && entry.lastEpisodeNumber != null) ||
+            entry.lastEpisodeId.contains(':')
+        val selectedVideo: StremioMetaVideo? = if (isEpisodeTarget) {
+            details.videos.firstOrNull { video ->
+                (entry.lastEpisodeId.isNotBlank() && video.id == entry.lastEpisodeId) ||
+                    (entry.lastSeason != null && entry.lastEpisodeNumber != null &&
+                        video.season == entry.lastSeason && video.episode == entry.lastEpisodeNumber)
+            } ?: entry.lastEpisodeId.takeIf { it.isNotBlank() }?.let { epId ->
+                StremioMetaVideo(
+                    id = epId,
+                    title = entry.lastEpisodeTitle,
+                    season = entry.lastSeason ?: 1,
+                    episode = entry.lastEpisodeNumber ?: 1,
+                )
+            }
+        } else {
+            null
+        }
+
+        val targetId = selectedVideo?.id ?: entry.lastEpisodeId.ifBlank { details.id }
+        val lookup = loadStreamsAndSubtitles(
+            type = details.type,
+            targetId = targetId,
+            details = details,
+        )
+        val allStreams = lookup.groups.flatMap { it.streams }
+        val directPlayables = allStreams.filter { it.isDirectPlayable }
+        val playableStreams = allStreams.filter { stream ->
+            stream.isDirectPlayable ||
+                (stream.isTorrentStream && playbackSettings.showTorrentStreams && streamingServerConnected && torrentSessionStore != null)
+        }
+        if (playableStreams.isEmpty()) {
+            return VodHistoryResumeOutcome.NotFound
+        }
+
+        val chosen = findMatchingHistoryStream(
+            entry = entry,
+            metaId = details.id,
+            targetId = targetId,
+            candidates = playableStreams,
+        ) ?: return VodHistoryResumeOutcome.NotFound
+
+        val resumeMs = if (entry.isCompleted) 0L else entry.positionMs
+        if (chosen.isDirectPlayable) {
+            val session = createPlaybackSession(
+                details = details,
+                stream = chosen,
+                selectedVideo = selectedVideo,
+                addonSubtitles = lookup.addonSubtitles,
+                resumePositionMs = resumeMs,
+                alternateStreams = directPlayables.filter { it != chosen },
+            )
+            return VodHistoryResumeOutcome.VodSession(
+                sessionId = session.sessionId,
+                title = session.title,
+                subtitle = session.subtitle,
+            )
+        }
+
+        val torrentSpec = chosen.torrentSpec ?: return VodHistoryResumeOutcome.NotFound
+        val subtitleLabel = buildString {
+            if (selectedVideo != null) {
+                append("S${selectedVideo.season} · E${selectedVideo.episode}")
+                if (selectedVideo.title.isNotBlank()) {
+                    append(" — ${selectedVideo.title}")
+                }
+            } else if (details.year.isNotBlank()) {
+                append(details.year)
+            }
+        }
+        val safeFilename = PlaybackHistorySanitizer.sanitizeFilename(
+            chosen.filename?.takeIf { it.isNotBlank() } ?: torrentSpec.displayName,
+        ).ifBlank { entry.torrentFilename }
+        val safeStreamName = PlaybackHistorySanitizer.sanitizeText(chosen.displayHeadline)
+            .ifBlank { entry.lastStreamName }
+        val launchSpec = torrentSessionStore!!.createSession { sessionId ->
+            TorrentLaunchSpec(
+                sessionId = sessionId,
+                infoHash = torrentSpec.infoHash,
+                explicitFileIdx = torrentSpec.fileIdx ?: entry.torrentFileIdx,
+                sources = torrentSpec.sources,
+                filenameHint = safeFilename.ifBlank { null },
+                title = details.name,
+                subtitle = subtitleLabel,
+                metaId = details.id,
+                metaType = details.type,
+                episodeId = targetId,
+                episodeTitle = selectedVideo?.title.orEmpty(),
+                season = selectedVideo?.season,
+                episodeNumber = selectedVideo?.episode,
+                posterUrl = details.posterUrl,
+                streamName = safeStreamName,
+                resumePositionMs = resumeMs,
+                sourceAddonId = chosen.addonId,
+                sourceAddonManifestId = chosen.addonManifestId,
+                sourceAddonName = PlaybackHistorySanitizer.sanitizeText(chosen.addonName),
+                streamKey = PlaybackHistorySanitizer.buildStreamKey(chosen, details.id, targetId),
+            )
+        }
+        return VodHistoryResumeOutcome.TorrentSession(
+            torrentSessionId = launchSpec.sessionId,
+            title = launchSpec.title,
+            subtitle = launchSpec.subtitle,
+        )
+    }
+
+    private fun findMatchingHistoryStream(
+        entry: VodLibraryEntity,
+        metaId: String,
+        targetId: String,
+        candidates: List<StremioStream>,
+    ): StremioStream? {
+        if (entry.streamKey.isNotBlank()) {
+            candidates.firstOrNull { stream ->
+                PlaybackHistorySanitizer.buildStreamKey(stream, metaId, targetId) == entry.streamKey
+            }?.let { return it }
+        }
+        if (entry.torrentInfoHash.isNotBlank()) {
+            candidates.firstOrNull { stream ->
+                val tSpec = stream.torrentSpec ?: return@firstOrNull false
+                tSpec.infoHash.equals(entry.torrentInfoHash, ignoreCase = true) &&
+                    (entry.torrentFileIdx == null || tSpec.fileIdx == null || tSpec.fileIdx == entry.torrentFileIdx)
+            }?.let { return it }
+        }
+        if (entry.torrentFilename.isNotBlank()) {
+            candidates.firstOrNull { stream ->
+                val candidateFile = PlaybackHistorySanitizer.sanitizeFilename(
+                    stream.filename?.takeIf { it.isNotBlank() } ?: stream.torrentSpec?.displayName,
+                )
+                candidateFile.equals(entry.torrentFilename, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (entry.lastStreamName.isNotBlank()) {
+            candidates.firstOrNull { stream ->
+                val sameAddon = entry.sourceAddonManifestId.isBlank() ||
+                    stream.addonManifestId == entry.sourceAddonManifestId
+                sameAddon && PlaybackHistorySanitizer.sanitizeText(stream.displayHeadline)
+                    .equals(entry.lastStreamName, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (entry.sourceAddonManifestId == VodLibraryEntity.PROVIDER_SOURCE_MANIFEST_ID ||
+            ProviderVodIdUtils.isProviderMetaId(entry.metaId)
+        ) {
+            candidates.firstOrNull {
+                it.addonManifestId == VodLibraryEntity.PROVIDER_SOURCE_MANIFEST_ID && it.isDirectPlayable
+            }?.let { return it }
+        }
+        return candidates.firstOrNull { it.isDirectPlayable } ?: candidates.firstOrNull()
     }
 
     // ---- Assistant Methods (Privacy-safe: never return URLs or addon/provider addresses) ----
@@ -1120,6 +1424,29 @@ class VodRepository(
             addonSubtitles = cached.addonSubtitles,
             resumePositionMs = resumeMs,
         )
+    }
+
+    private fun sortStreamsForPreference(
+        streams: List<StremioStream>,
+        streamOrder: StreamOrderPreference,
+    ): List<StremioStream> {
+        return when (streamOrder) {
+            StreamOrderPreference.DIRECT_FIRST -> streams.sortedBy { it.streamSortPriority }
+            StreamOrderPreference.TORRENT_FIRST -> streams.sortedBy { stream ->
+                when {
+                    stream.isTorrentStream -> 0
+                    stream.isDirectPlayable -> 1
+                    else -> 2
+                }
+            }
+            StreamOrderPreference.MIXED_BY_QUALITY -> streams.sortedWith(
+                compareBy<StremioStream> { it.isExternalOnly }
+                    .thenByDescending { it.resolutionRank }
+                    .thenByDescending { it.hasHdrOrDv }
+                    .thenByDescending { it.parsedSizeBytes ?: 0L }
+                    .thenBy { it.streamSortPriority },
+            )
+        }
     }
 
     private fun cacheItems(items: List<StremioMetaItem>) {

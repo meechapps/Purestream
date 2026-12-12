@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
+import com.example.settings.data.StreamOrderPreference
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.RegisterTvInitialFocus
@@ -281,6 +282,108 @@ fun PlaybackSettingsScreen(
                                         .testTag("sub_lang_${langCode.ifBlank { "off" }}"),
                                 )
                             }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = stringResource(R.string.playback_stream_order_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.playback_stream_order_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val orderOptions = listOf(
+                            StreamOrderPreference.DIRECT_FIRST to R.string.playback_stream_order_direct_first,
+                            StreamOrderPreference.TORRENT_FIRST to R.string.playback_stream_order_torrent_first,
+                            StreamOrderPreference.MIXED_BY_QUALITY to R.string.playback_stream_order_mixed_quality,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            orderOptions.forEach { (order, labelRes) ->
+                                val isSelected = settings.streamOrder == order
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.setStreamOrder(order) },
+                                    label = { Text(stringResource(labelRes)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .tvFocusStyle(
+                                            RoundedCornerShape(12.dp),
+                                            focusLabel = "stream_order_${order.name.lowercase()}",
+                                        )
+                                        .testTag("stream_order_${order.name.lowercase()}"),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Text(
+                            text = stringResource(R.string.playback_torrent_streams_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.playback_torrent_streams_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilterChip(
+                                selected = settings.showTorrentStreams,
+                                onClick = { viewModel.setShowTorrentStreams(true) },
+                                label = { Text(stringResource(R.string.playback_torrent_streams_show)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusStyle(
+                                        RoundedCornerShape(12.dp),
+                                        focusLabel = "torrent_streams_show",
+                                    )
+                                    .testTag("torrent_streams_show"),
+                            )
+                            FilterChip(
+                                selected = !settings.showTorrentStreams,
+                                onClick = { viewModel.setShowTorrentStreams(false) },
+                                label = { Text(stringResource(R.string.playback_torrent_streams_hide)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusStyle(
+                                        RoundedCornerShape(12.dp),
+                                        focusLabel = "torrent_streams_hide",
+                                    )
+                                    .testTag("torrent_streams_hide"),
+                            )
                         }
                     }
                 }

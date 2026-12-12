@@ -1,6 +1,7 @@
 package com.example.settings.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -42,10 +43,18 @@ enum class BufferSizePreset(
     ),
 }
 
+enum class StreamOrderPreference {
+    DIRECT_FIRST,
+    TORRENT_FIRST,
+    MIXED_BY_QUALITY,
+}
+
 data class PlaybackSettings(
     val customUserAgent: String = "",
     val bufferSize: BufferSizePreset = BufferSizePreset.MEDIUM,
     val preferredSubtitleLanguage: String = "",
+    val streamOrder: StreamOrderPreference = StreamOrderPreference.DIRECT_FIRST,
+    val showTorrentStreams: Boolean = true,
 )
 
 class PlaybackSettingsRepository(
@@ -54,15 +63,22 @@ class PlaybackSettingsRepository(
     private val keyUserAgent = stringPreferencesKey("custom_user_agent")
     private val keyBufferSize = stringPreferencesKey("buffer_size")
     private val keySubtitleLang = stringPreferencesKey("preferred_subtitle_lang")
+    private val keyStreamOrder = stringPreferencesKey("stream_order")
+    private val keyShowTorrentStreams = booleanPreferencesKey("show_torrent_streams")
 
     val settings: Flow<PlaybackSettings> = context.playbackDataStore.data.map { prefs ->
         val bufferName = prefs[keyBufferSize]
         val preset = BufferSizePreset.entries.firstOrNull { it.name == bufferName }
             ?: BufferSizePreset.MEDIUM
+        val streamOrderName = prefs[keyStreamOrder]
+        val streamOrder = StreamOrderPreference.entries.firstOrNull { it.name == streamOrderName }
+            ?: StreamOrderPreference.DIRECT_FIRST
         PlaybackSettings(
             customUserAgent = prefs[keyUserAgent].orEmpty(),
             bufferSize = preset,
             preferredSubtitleLanguage = prefs[keySubtitleLang].orEmpty(),
+            streamOrder = streamOrder,
+            showTorrentStreams = prefs[keyShowTorrentStreams] ?: true,
         )
     }
 
@@ -85,6 +101,18 @@ class PlaybackSettingsRepository(
         val clean = lang.trim().lowercase()
         context.playbackDataStore.edit { prefs ->
             prefs[keySubtitleLang] = clean
+        }
+    }
+
+    suspend fun setStreamOrder(order: StreamOrderPreference) {
+        context.playbackDataStore.edit { prefs ->
+            prefs[keyStreamOrder] = order.name
+        }
+    }
+
+    suspend fun setShowTorrentStreams(show: Boolean) {
+        context.playbackDataStore.edit { prefs ->
+            prefs[keyShowTorrentStreams] = show
         }
     }
 }

@@ -30,11 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -72,10 +76,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,10 +96,13 @@ import com.example.addons.data.AddonStatusItem
 import com.example.addons.data.StremioMetaItem
 import com.example.core.database.ProviderVodIdUtils
 import com.example.core.database.VodLibraryEntity
+import com.example.history.PlaybackHistoryItem
+import com.example.history.PlaybackHistoryKind
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvFocusMemory
 import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
+import com.example.ui.theme.PureStreamThemeTokens
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.requestFocusSafely
@@ -107,6 +118,8 @@ fun VodScreen(
     onNavigateToAddons: () -> Unit,
     onNavigateToStreamingServer: () -> Unit = {},
     onLaunchTorrentConnect: (torrentSessionId: String) -> Unit = {},
+    onPlayVodSession: (sessionId: String) -> Unit = {},
+    onPlayChannel: (channelId: Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -123,6 +136,8 @@ fun VodScreen(
     val isEmptyRoot = !uiState.hasEnabledAddons &&
         !uiState.hasXtreamPlaylists &&
         uiState.totalProviderVodCount == 0 &&
+        uiState.historyEntries.isEmpty() &&
+        uiState.recentPlaybackHistory.isEmpty() &&
         uiState.continueWatching.isEmpty() &&
         uiState.myList.isEmpty()
 
@@ -423,15 +438,18 @@ fun VodScreen(
                 restoredPosterKey = restoredPosterKey,
                 restoredPosterFocusRequester = restoredPosterFocusRequester,
                 onPosterFocused = { key -> focusMemory.recordFocus("vod_poster", key) },
-                onContinueWatchingClick = { entry ->
-                    viewModel.onContinueWatchingEntryClick(
-                        entry = entry,
+                onHistoryEntryClick = { item ->
+                    viewModel.onHistoryEntryClick(
+                        item = item,
+                        onPlayChannel = onPlayChannel,
+                        onPlayVodSession = onPlayVodSession,
                         onOpenDetails = onOpenDetails,
                         onLaunchTorrentConnect = onLaunchTorrentConnect,
                     )
                 },
                 onOpenDetails = onOpenDetails,
-                onRemoveContinueWatching = viewModel::removeFromContinueWatching,
+                onRemoveHistoryEntry = viewModel::removeHistoryEntry,
+                onClearPlaybackHistory = viewModel::clearPlaybackHistory,
                 onNavigateToAddons = onNavigateToAddons,
                 onRefresh = viewModel::refreshHome,
             )
@@ -603,9 +621,10 @@ private fun VodHomeContent(
     restoredPosterKey: String?,
     restoredPosterFocusRequester: FocusRequester,
     onPosterFocused: (String) -> Unit,
-    onContinueWatchingClick: (VodLibraryEntity) -> Unit,
+    onHistoryEntryClick: (PlaybackHistoryItem) -> Unit,
     onOpenDetails: (String, String) -> Unit,
-    onRemoveContinueWatching: (String, String) -> Unit,
+    onRemoveHistoryEntry: (PlaybackHistoryItem) -> Unit,
+    onClearPlaybackHistory: () -> Unit,
     onNavigateToAddons: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -613,6 +632,11 @@ private fun VodHomeContent(
         isTvMode -> 184.dp
         isWide -> 156.dp
         else -> 128.dp
+    }
+    val historyCardWidth = when {
+        isTvMode -> 276.dp
+        isWide -> 244.dp
+        else -> 220.dp
     }
 
     LazyColumn(
@@ -629,27 +653,124 @@ private fun VodHomeContent(
             }
         }
 
-        if (uiState.continueWatching.isNotEmpty()) {
-            item(key = "continue_watching") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.vod_continue_watching),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(horizontal = 16.dp),
+        item(key = "recent_playback_history") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vod_history_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Text(
+                        text = stringResource(R.string.vod_recent_history_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    if (uiState.historyEntries.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                text = uiState.historyEntries.size.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (uiState.historyEntries.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearPlaybackHistory,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .tvFocusStyle(RoundedCornerShape(10.dp), focusLabel = "vod_history_clear")
+                                .testTag("vod_history_clear_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vod_recent_history_clear),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.historyEntries.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("vod_history_empty_card"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(brush = PureStreamThemeTokens.colors.cardAccentGradient)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .size(20.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vod_recent_history_empty_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.vod_recent_history_empty_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(
-                            items = uiState.continueWatching,
-                            key = { it.metaKey },
-                        ) { entry ->
-                            val focusKey = "cw_${entry.metaKey}"
-                            ContinueWatchingCard(
-                                entry = entry,
-                                width = cardWidth,
+                            items = uiState.historyEntries,
+                            key = { "history_${it.key}" },
+                        ) { item ->
+                            val focusKey = "cw_${item.key}"
+                            RecentPlaybackHistoryCard(
+                                item = item,
+                                width = historyCardWidth,
                                 isTvMode = isTvMode,
                                 modifier = if (restoredPosterKey == focusKey) {
                                     Modifier.focusRequester(restoredPosterFocusRequester)
@@ -657,8 +778,8 @@ private fun VodHomeContent(
                                     Modifier
                                 },
                                 onFocused = { onPosterFocused(focusKey) },
-                                onClick = { onContinueWatchingClick(entry) },
-                                onRemove = { onRemoveContinueWatching(entry.type, entry.metaId) },
+                                onClick = { onHistoryEntryClick(item) },
+                                onRemove = { onRemoveHistoryEntry(item) },
                             )
                         }
                     }
@@ -1187,8 +1308,8 @@ private fun AddonStatusStrip(
 }
 
 @Composable
-private fun ContinueWatchingCard(
-    entry: VodLibraryEntity,
+private fun RecentPlaybackHistoryCard(
+    item: PlaybackHistoryItem,
     width: androidx.compose.ui.unit.Dp,
     isTvMode: Boolean,
     modifier: Modifier = Modifier,
@@ -1196,96 +1317,394 @@ private fun ContinueWatchingCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val fraction = if (entry.durationMs > 0L) {
-        (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.03f, 1f)
-    } else {
-        0.1f
+    val progressInfo = remember(item.positionMs, item.durationMs, item.isCompleted, item.isLive) {
+        if (item.isLive) {
+            PlaybackHistoryProgressInfo(
+                progressFraction = 0f,
+                percentWatched = 0,
+                isInProgress = false,
+                isCompleted = false,
+                remainingLabel = "",
+                positionAndDurationLabel = "",
+            )
+        } else {
+            buildPlaybackHistoryProgressInfo(
+                positionMs = item.positionMs,
+                durationMs = item.durationMs,
+                isCompleted = item.isCompleted,
+            )
+        }
     }
-    val shape = RoundedCornerShape(14.dp)
-    Surface(
-        onClick = onClick,
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = modifier
-            .width(width)
-            .minimumInteractiveComponentSize()
-            .tvFocusStyle(shape, focusLabel = entry.name, onFocused = onFocused)
-            .testTag("vod_continue_${entry.metaId}"),
-    ) {
+    val whenLabel = remember(item.watchedAtMs) {
+        formatHistoryWhenLabel(item.watchedAtMs)
+    }
+    val kindLabel = when (item.kind) {
+        PlaybackHistoryKind.LIVE -> stringResource(R.string.history_type_live)
+        PlaybackHistoryKind.MOVIE -> stringResource(R.string.history_type_movie)
+        PlaybackHistoryKind.EPISODE -> stringResource(R.string.history_type_episode)
+    }
+    val tagId = item.tagId
+    val shape = RoundedCornerShape(16.dp)
+    val imageHeight = if (isTvMode) 136.dp else 118.dp
+    val cardBorderColor = if (item.isUnavailable) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
+    }
+
+    val cardModifier = modifier
+        .width(width)
+        .minimumInteractiveComponentSize()
+        .then(
+            if (!item.isUnavailable) {
+                Modifier.tvFocusStyle(shape, focusLabel = item.title, onFocused = onFocused)
+            } else {
+                Modifier
+            },
+        )
+        .testTag("vod_history_card_$tagId")
+
+    val cardContent: @Composable () -> Unit = {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
+                    .height(imageHeight)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                if (entry.posterUrl.isNotBlank()) {
+                if (item.artworkUrl.isNotBlank()) {
                     AsyncImage(
-                        model = entry.posterUrl,
-                        contentDescription = entry.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        model = item.artworkUrl,
+                        contentDescription = item.title,
+                        contentScale = if (item.isLive) ContentScale.Fit else ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (item.isLive) Modifier.padding(14.dp) else Modifier),
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Movie,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
+                    Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .align(Alignment.Center),
-                    )
+                            .fillMaxSize()
+                            .background(brush = PureStreamThemeTokens.colors.cardAccentGradient),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (item.isLive) Icons.Outlined.LiveTv else Icons.Outlined.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
                 }
-                if (!isTvMode) {
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = if (item.isUnavailable) 0.9f else 0.85f),
+                                ),
+                            ),
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("vod_history_kind_badge_$tagId"),
+                    ) {
+                        Text(
+                            text = kindLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    val badgeModifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("vod_history_resume_badge_$tagId")
+                    when {
+                        item.isUnavailable -> {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = badgeModifier,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.history_entry_unavailable),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        item.isLive -> Unit
+                        progressInfo.isInProgress -> {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = badgeModifier,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = if (progressInfo.percentWatched > 0) {
+                                            stringResource(R.string.vod_resume_badge_percent, progressInfo.percentWatched)
+                                        } else {
+                                            stringResource(R.string.vod_resume_badge)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        progressInfo.isCompleted -> {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                modifier = badgeModifier,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.vod_watched_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                modifier = badgeModifier,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vod_recent_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!item.isUnavailable && !isTvMode) {
                     IconButton(
                         onClick = onRemove,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(32.dp)
-                            .padding(4.dp)
-                            .tvFocusStyle(CircleShape),
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(CircleShape)
+                            .testTag("vod_history_remove_$tagId"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(R.string.vod_remove_continue),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.vod_remove_history),
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (!item.isUnavailable && !item.isLive && progressInfo.remainingLabel.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                    ) {
+                        Text(
+                            text = progressInfo.remainingLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                         )
                     }
                 }
             }
-            LinearProgressIndicator(
-                progress = { fraction },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
-            )
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+
+            if (!item.isUnavailable && !item.isLive && progressInfo.progressFraction > 0f) {
+                LinearProgressIndicator(
+                    progress = { progressInfo.progressFraction },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .testTag("vod_history_progress_$tagId"),
+                )
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (item.isUnavailable) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val epText = if (entry.lastSeason != null && entry.lastEpisodeNumber != null) {
-                    "S${entry.lastSeason} · E${entry.lastEpisodeNumber}"
+
+                val subtitleText = if (item.isUnavailable) {
+                    if (item.unavailableAddonName.isNotBlank()) {
+                        stringResource(R.string.history_entry_addon_removed, item.unavailableAddonName)
+                    } else {
+                        stringResource(R.string.history_entry_addon_removed_generic)
+                    }
                 } else {
-                    entry.year.ifBlank { entry.type }
+                    item.channelOrGroup
                 }
-                if (epText.isNotBlank()) {
+
+                if (subtitleText.isNotBlank()) {
                     Text(
-                        text = epText,
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (item.isUnavailable) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (whenLabel.isNotBlank()) {
+                        Text(
+                            text = whenLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("vod_history_when_$tagId"),
+                        )
+                    }
+                    if (!item.isUnavailable && !item.isLive && progressInfo.positionAndDurationLabel.isNotBlank()) {
+                        Text(
+                            text = progressInfo.positionAndDurationLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (progressInfo.isInProgress) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("vod_history_time_$tagId"),
+                        )
+                    }
+                }
+
+                if (item.isUnavailable) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = onRemove,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(
+                                shape = RoundedCornerShape(10.dp),
+                                focusLabel = "vod_history_remove_$tagId",
+                                onFocused = onFocused,
+                            )
+                            .testTag("vod_history_remove_$tagId"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.history_action_remove),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (item.isUnavailable) {
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, cardBorderColor),
+            modifier = cardModifier,
+            content = cardContent,
+        )
+    } else {
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, cardBorderColor),
+            modifier = cardModifier,
+            content = cardContent,
+        )
     }
 }
 

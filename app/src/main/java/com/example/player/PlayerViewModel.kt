@@ -39,7 +39,10 @@ import com.example.streaming.StreamingServerRepository
 import com.example.vod.data.VodPlaybackLaunchSpec
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -256,6 +259,7 @@ class PlayerViewModel(
     private val remainingAlternateSessionIds = ArrayDeque<String>()
     private var lastRemovedTorrentSessionKey: String? = null
     private var hasAppliedInitialVodSeek: Boolean = false
+    private var hasRecordedInitialVodHistory: Boolean = false
     private var currentPlaylistType: String = PlaylistType.M3U.name
     private var currentStreamUrl: String = ""
     private var hasTriedTsFallback: Boolean = false
@@ -397,6 +401,10 @@ class PlayerViewModel(
                                     positionMs = player.currentPosition.coerceAtLeast(0L),
                                 )
                             }
+                            if (vodSpec != null && !hasRecordedInitialVodHistory) {
+                                hasRecordedInitialVodHistory = true
+                                persistCurrentVodProgress(allowZeroPosition = true)
+                            }
                         }
                         Player.STATE_ENDED -> {
                             startupTimeoutJob?.cancel()
@@ -525,6 +533,7 @@ class PlayerViewModel(
 
         currentVodSpec = spec
         hasAppliedInitialVodSeek = false
+        hasRecordedInitialVodHistory = false
         hasPerformedAudioFallback = false
         hasExplicitAudioOverride = false
         hasAppliedInitialPreferredSubtitle = false
@@ -977,13 +986,21 @@ class PlayerViewModel(
         }
     }
 
-    private fun persistCurrentVodProgress() {
+    private fun persistCurrentVodProgress(
+        allowZeroPosition: Boolean = false,
+        useDetachedScope: Boolean = false,
+    ) {
         val spec = currentVodSpec ?: return
         val repo = vodRepository ?: return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
-        if (pos <= 0L) return
-        viewModelScope.launch {
+        if (!allowZeroPosition && pos <= 0L) return
+        val targetScope = if (useDetachedScope) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        } else {
+            viewModelScope
+        }
+        targetScope.launch {
             repo.savePlaybackProgress(
                 spec = spec,
                 positionMs = pos,
@@ -1491,7 +1508,7 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
-        persistCurrentVodProgress()
+        persistCurrentVodProgress(useDetachedScope = true)
         removeActiveTorrentIfNeeded()
         autoHideJob?.cancel()
         panelAutoCloseJob?.cancel()

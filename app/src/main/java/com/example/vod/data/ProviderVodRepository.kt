@@ -437,6 +437,7 @@ class ProviderVodRepository(
             StremioStream(
                 addonId = PROVIDER_STREAM_ADDON_ID,
                 addonName = PROVIDER_STREAM_GROUP_NAME,
+                addonManifestId = com.example.core.database.VodLibraryEntity.PROVIDER_SOURCE_MANIFEST_ID,
                 name = PROVIDER_STREAM_GROUP_NAME,
                 title = "S${ep.season} E${ep.episodeNum} — ${ep.title}",
                 description = "Direct provider stream (${ext.uppercase()})",
@@ -466,6 +467,7 @@ class ProviderVodRepository(
             StremioStream(
                 addonId = PROVIDER_STREAM_ADDON_ID,
                 addonName = PROVIDER_STREAM_GROUP_NAME,
+                addonManifestId = com.example.core.database.VodLibraryEntity.PROVIDER_SOURCE_MANIFEST_ID,
                 name = PROVIDER_STREAM_GROUP_NAME,
                 title = matchedItem.title,
                 description = "Direct provider stream (${ext.uppercase()})",

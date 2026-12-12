@@ -23,8 +23,10 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeveloperMode
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
@@ -54,7 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.settings.data.BufferSizePreset
+import com.example.settings.data.HistoryRetention
 import com.example.streaming.StreamingServerStatus
+import com.example.vpn.WarpRoutingMode
+import com.example.vpn.WarpTunnelStatus
 import com.example.ui.theme.LocalTvFocusRegistry
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
@@ -68,9 +73,11 @@ fun SettingsScreen(
     onNavigateToGroups: () -> Unit = {},
     onNavigateToAddons: () -> Unit,
     onNavigateToStreamingServer: () -> Unit = {},
+    onNavigateToWarpSettings: () -> Unit = {},
     onNavigateToPlaybackSettings: () -> Unit,
     onNavigateToGuideSettings: () -> Unit,
     onNavigateToAppearanceSettings: () -> Unit = {},
+    onNavigateToHistorySettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -344,6 +351,77 @@ fun SettingsScreen(
                 }
             }
 
+            val warpState = uiState.warpVpnState
+            val warpScopeLabel = if (warpState.routingMode == WarpRoutingMode.APP_ONLY) {
+                stringResource(R.string.warp_scope_app_only)
+            } else {
+                stringResource(R.string.warp_scope_entire_device)
+            }
+            val warpSummary = when (warpState.status) {
+                WarpTunnelStatus.CONNECTED -> stringResource(
+                    R.string.settings_warp_connected_summary,
+                    warpScopeLabel,
+                )
+                WarpTunnelStatus.REGISTERING,
+                WarpTunnelStatus.CONNECTING,
+                -> stringResource(R.string.settings_warp_connecting_summary)
+                WarpTunnelStatus.ERROR -> stringResource(R.string.settings_warp_error_summary)
+                WarpTunnelStatus.DISCONNECTED -> stringResource(R.string.settings_warp_disconnected_summary)
+            }
+
+            Surface(
+                onClick = onNavigateToWarpSettings,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_warp_item")
+                    .testTag("settings_warp_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = if (warpState.isConnected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_warp_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = warpSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (warpState.isConnected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
             val bufferLabel = when (uiState.playbackSettings.bufferSize) {
                 BufferSizePreset.SMALL -> stringResource(R.string.playback_buffer_small)
                 BufferSizePreset.MEDIUM -> stringResource(R.string.playback_buffer_medium)
@@ -501,6 +579,62 @@ fun SettingsScreen(
                                 R.string.settings_appearance_summary,
                                 uiState.appearanceSettings.sidePanelOpacityPercent,
                             ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
+            val retentionLabel = when (uiState.historySettings.retention) {
+                HistoryRetention.THIRTY_DAYS -> stringResource(R.string.history_retention_30_days)
+                HistoryRetention.NINETY_DAYS -> stringResource(R.string.history_retention_90_days)
+                HistoryRetention.FOREVER -> stringResource(R.string.history_retention_forever)
+            }
+            val historySummary = if (uiState.historySettings.isPaused) {
+                stringResource(R.string.settings_history_summary_paused, retentionLabel)
+            } else {
+                stringResource(R.string.settings_history_summary_active, retentionLabel)
+            }
+
+            Surface(
+                onClick = onNavigateToHistorySettings,
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .tvFocusStyle(shape = cardShape, focusLabel = "settings_history_item")
+                    .testTag("settings_history_item"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_history_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = historySummary,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

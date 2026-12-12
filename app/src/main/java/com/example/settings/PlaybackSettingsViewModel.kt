@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.settings.data.BufferSizePreset
 import com.example.settings.data.PlaybackSettings
 import com.example.settings.data.PlaybackSettingsRepository
+import com.example.settings.data.StreamOrderPreference
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -39,6 +40,18 @@ class PlaybackSettingsViewModel(
     fun setPreferredSubtitleLanguage(lang: String) {
         viewModelScope.launch {
             playbackSettingsRepository.setPreferredSubtitleLanguage(lang)
+        }
+    }
+
+    fun setStreamOrder(order: StreamOrderPreference) {
+        viewModelScope.launch {
+            playbackSettingsRepository.setStreamOrder(order)
+        }
+    }
+
+    fun setShowTorrentStreams(show: Boolean) {
+        viewModelScope.launch {
+            playbackSettingsRepository.setShowTorrentStreams(show)
         }
     }
 

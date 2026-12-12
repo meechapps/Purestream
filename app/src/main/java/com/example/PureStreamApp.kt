@@ -10,6 +10,7 @@ import com.example.command.CommandRouter
 import com.example.core.database.AppDatabase
 import com.example.guide.data.GuideRepository
 import com.example.guide.data.GuideWorkScheduler
+import com.example.history.PlaybackHistoryRepository
 import com.example.live.data.ChannelRepository
 import com.example.playlists.data.M3uStreamParser
 import com.example.playlists.data.PlaylistRepository
@@ -18,12 +19,16 @@ import com.example.settings.data.AppearanceSettingsRepository
 import com.example.settings.data.AssistantSettingsRepository
 import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettingsRepository
+import com.example.settings.data.HistorySettingsRepository
 import com.example.settings.data.PlaybackSettingsRepository
 import com.example.playlists.data.BuiltInTestPlaylist
 import com.example.vod.data.ProviderVodRepository
 import com.example.vod.data.ProviderVodWorkScheduler
 import com.example.vod.data.VodPlaybackSessionStore
 import com.example.vod.data.VodRepository
+import com.example.vpn.WarpRegistrationClient
+import com.example.vpn.WarpSettingsRepository
+import com.example.vpn.WarpVpnRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,8 +71,15 @@ class AppContainer(application: Application) {
         )
     }
 
+    val historySettingsRepository: HistorySettingsRepository by lazy {
+        HistorySettingsRepository(application)
+    }
+
     val channelRepository: ChannelRepository by lazy {
-        ChannelRepository(database.channelDao())
+        ChannelRepository(
+            channelDao = database.channelDao(),
+            historySettingsRepository = historySettingsRepository,
+        )
     }
 
     val playbackSettingsRepository: PlaybackSettingsRepository by lazy {
@@ -99,6 +111,7 @@ class AppContainer(application: Application) {
             client = streamingServerClient,
             torrServerClient = torrServerClient,
             embeddedTorrServerManager = embeddedTorrServerManager,
+            playbackSettingsRepository = playbackSettingsRepository,
         )
     }
 
@@ -152,6 +165,17 @@ class AppContainer(application: Application) {
             vodLibraryDao = database.vodLibraryDao(),
             playbackSessionStore = vodPlaybackSessionStore,
             providerVodRepository = providerVodRepository,
+            playbackSettingsRepository = playbackSettingsRepository,
+            historySettingsRepository = historySettingsRepository,
+        )
+    }
+
+    val playbackHistoryRepository: PlaybackHistoryRepository by lazy {
+        PlaybackHistoryRepository(
+            channelRepository = channelRepository,
+            vodRepository = vodRepository,
+            addonDao = database.addonDao(),
+            historySettingsRepository = historySettingsRepository,
         )
     }
 
@@ -165,6 +189,22 @@ class AppContainer(application: Application) {
 
     val developerSettingsRepository: DeveloperSettingsRepository by lazy {
         DeveloperSettingsRepository(application)
+    }
+
+    val warpSettingsRepository: WarpSettingsRepository by lazy {
+        WarpSettingsRepository(application)
+    }
+
+    val warpRegistrationClient: WarpRegistrationClient by lazy {
+        WarpRegistrationClient(okHttpClient)
+    }
+
+    val warpVpnRepository: WarpVpnRepository by lazy {
+        WarpVpnRepository(
+            appContext = appContext,
+            settingsRepository = warpSettingsRepository,
+            registrationClient = warpRegistrationClient,
+        )
     }
 
     val assistKeyEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
@@ -181,6 +221,9 @@ class AppContainer(application: Application) {
                 commandRouter = commandRouter,
                 guideRepository = guideRepository,
                 vodRepository = vodRepository,
+                playbackHistoryRepository = playbackHistoryRepository,
+                streamingServerRepository = streamingServerRepository,
+                torrentSessionStore = torrentLaunchSessionStore,
             )
         }
     }
@@ -201,6 +244,9 @@ class PureStreamApp : Application() {
         }
         applicationScope.launch {
             runCatching {
+                container.playbackHistoryRepository.applyRetentionPolicy()
+            }
+            runCatching {
                 BuiltInTestPlaylist.seedIfNeeded(
                     context = this@PureStreamApp,
                     playlistDao = container.database.playlistDao(),
@@ -208,6 +254,9 @@ class PureStreamApp : Application() {
                     guideRepository = container.guideRepository,
                     providerVodRepository = container.providerVodRepository,
                 )
+            }
+            runCatching {
+                container.warpVpnRepository.autoConnectIfConfigured()
             }
         }
     }

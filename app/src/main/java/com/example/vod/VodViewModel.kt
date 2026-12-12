@@ -10,6 +10,8 @@ import com.example.addons.data.AddonStatusItem
 import com.example.addons.data.StremioMetaItem
 import com.example.addons.data.TorrentStreamSpec
 import com.example.core.database.VodLibraryEntity
+import com.example.history.PlaybackHistoryItem
+import com.example.history.PlaybackHistoryRepository
 import com.example.streaming.StreamingServerConnectionState
 import com.example.streaming.StreamingServerRepository
 import com.example.streaming.StreamingServerRequestException
@@ -21,6 +23,7 @@ import com.example.vod.data.DiscoverCatalogChoice
 import com.example.vod.data.HomeCatalogRow
 import com.example.vod.data.ProviderVodRepository
 import com.example.vod.data.ProviderVodSyncStatus
+import com.example.vod.data.VodHistoryResumeOutcome
 import com.example.vod.data.VodRepository
 import com.example.vod.data.VodSourceFilter
 import kotlinx.coroutines.Job
@@ -61,6 +64,8 @@ data class VodUiState(
     val sourceFilter: VodSourceFilter = VodSourceFilter.ALL,
     val mode: VodBrowseMode = VodBrowseMode.HOME,
     val continueWatching: List<VodLibraryEntity> = emptyList(),
+    val recentPlaybackHistory: List<VodLibraryEntity> = emptyList(),
+    val historyEntries: List<PlaybackHistoryItem> = emptyList(),
     val myList: List<VodLibraryEntity> = emptyList(),
     val homeRows: List<HomeCatalogRow> = emptyList(),
     val homeStatuses: List<AddonStatusItem> = emptyList(),
@@ -89,6 +94,7 @@ class VodViewModel(
     private val providerVodRepository: ProviderVodRepository? = null,
     private val streamingServerRepository: StreamingServerRepository? = null,
     private val torrentSessionStore: TorrentLaunchSessionStore? = null,
+    private val playbackHistoryRepository: PlaybackHistoryRepository? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalVodState())
@@ -126,11 +132,30 @@ class VodViewModel(
         )
     }
 
+    private val fallbackHistoryFlow = combine(
+        vodRepository.observeRecentPlaybackHistory(),
+        addonRepository.addons,
+    ) { recentHistory, registeredAddons ->
+        val installedKeys = registeredAddons
+            .map { PlaybackHistoryRepository.AddonKey(id = it.id, manifestId = it.manifestId) }
+            .toSet()
+        recentHistory.map { entity ->
+            PlaybackHistoryRepository.mapVodToItem(entity = entity, installedKeys = installedKeys)
+        }
+    }
+
     private val libraryFlow = combine(
         vodRepository.observeContinueWatching(),
+        vodRepository.observeRecentPlaybackHistory(),
         vodRepository.observeMyList(),
-    ) { continueWatching, myList ->
-        continueWatching to myList
+        playbackHistoryRepository?.observeHistory(limit = 30) ?: fallbackHistoryFlow,
+    ) { continueWatching, recentHistory, myList, historyEntries ->
+        LibrarySnapshot(
+            continueWatching = continueWatching,
+            recentPlaybackHistory = recentHistory,
+            myList = myList,
+            historyEntries = historyEntries,
+        )
     }
 
     private val streamingAndMagnetFlow = combine(
@@ -145,7 +170,7 @@ class VodViewModel(
         libraryFlow,
         localState,
         streamingAndMagnetFlow,
-    ) { sources, (continueWatching, myList), local, (serverState, magnetDialog) ->
+    ) { sources, library, local, (serverState, magnetDialog) ->
         val filteredCatalogs = if (local.selectedType.isNullOrBlank()) {
             local.discoverCatalogs
         } else {
@@ -163,8 +188,10 @@ class VodViewModel(
             builtInSetupError = sources.builtInSetupError,
             sourceFilter = local.sourceFilter,
             mode = local.mode,
-            continueWatching = continueWatching,
-            myList = myList,
+            continueWatching = library.continueWatching,
+            recentPlaybackHistory = library.recentPlaybackHistory,
+            historyEntries = library.historyEntries,
+            myList = library.myList,
             homeRows = local.homeRows,
             homeStatuses = local.homeStatuses,
             isLoadingHome = local.isLoadingHome,
@@ -355,7 +382,29 @@ class VodViewModel(
 
     fun removeFromContinueWatching(type: String, metaId: String) {
         viewModelScope.launch {
-            vodRepository.clearContinueWatching(type = type, metaId = metaId)
+            vodRepository.removeFromPlaybackHistory(type = type, metaId = metaId)
+        }
+    }
+
+    fun removeHistoryEntry(item: PlaybackHistoryItem) {
+        viewModelScope.launch {
+            if (playbackHistoryRepository != null) {
+                playbackHistoryRepository.removeHistoryItem(item)
+            } else {
+                item.vodEntity?.let { vod ->
+                    vodRepository.removeFromPlaybackHistory(type = vod.type, metaId = vod.metaId)
+                }
+            }
+        }
+    }
+
+    fun clearPlaybackHistory() {
+        viewModelScope.launch {
+            if (playbackHistoryRepository != null) {
+                playbackHistoryRepository.clearAllHistory()
+            } else {
+                vodRepository.clearPlaybackHistory()
+            }
         }
     }
 
@@ -487,6 +536,40 @@ class VodViewModel(
         onLaunchTorrentConnect(launchSpec.sessionId)
     }
 
+    fun onHistoryEntryClick(
+        item: PlaybackHistoryItem,
+        onPlayChannel: (channelId: Long) -> Unit,
+        onPlayVodSession: (sessionId: String) -> Unit,
+        onOpenDetails: (type: String, metaId: String) -> Unit,
+        onLaunchTorrentConnect: (torrentSessionId: String) -> Unit,
+    ) {
+        if (item.isUnavailable) return
+        val chId = item.channelId
+        if (item.isLive && chId != null) {
+            onPlayChannel(chId)
+            return
+        }
+        val entry = item.vodEntity ?: return
+        viewModelScope.launch {
+            val isServerConnected = streamingServerRepository?.connectionState?.value?.isConnected == true
+            when (
+                val outcome = vodRepository.resumeFromHistoryEntity(
+                    entry = entry,
+                    streamingServerConnected = isServerConnected,
+                    torrentSessionStore = torrentSessionStore,
+                )
+            ) {
+                is VodHistoryResumeOutcome.VodSession -> onPlayVodSession(outcome.sessionId)
+                is VodHistoryResumeOutcome.TorrentSession -> onLaunchTorrentConnect(outcome.torrentSessionId)
+                VodHistoryResumeOutcome.NotFound -> {
+                    if (entry.type != VodLibraryEntity.TYPE_TORRENT) {
+                        onOpenDetails(entry.type, entry.metaId)
+                    }
+                }
+            }
+        }
+    }
+
     fun onContinueWatchingEntryClick(
         entry: VodLibraryEntity,
         onOpenDetails: (type: String, metaId: String) -> Unit,
@@ -499,17 +582,13 @@ class VodViewModel(
             store != null
 
         if (isMagnetEntry) {
-            val sources = entry.torrentSources
-                .lines()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
             val launchSpec = store!!.createSession { sessionId ->
                 TorrentLaunchSpec(
                     sessionId = sessionId,
                     infoHash = entry.torrentInfoHash,
                     explicitFileIdx = entry.torrentFileIdx,
                     useExactFileIndex = true,
-                    sources = sources,
+                    sources = emptyList(),
                     filenameHint = entry.torrentFilename.ifBlank { entry.lastStreamName }.ifBlank { null },
                     title = entry.name,
                     subtitle = entry.torrentFilename.ifBlank { entry.lastStreamName },
@@ -523,6 +602,10 @@ class VodViewModel(
                     streamName = entry.lastStreamName,
                     resumePositionMs = entry.positionMs,
                     isMagnetLaunch = true,
+                    sourceAddonId = entry.sourceAddonId,
+                    sourceAddonManifestId = entry.sourceAddonManifestId,
+                    sourceAddonName = entry.sourceAddonName,
+                    streamKey = entry.streamKey,
                 )
             }
             onLaunchTorrentConnect(launchSpec.sessionId)
@@ -620,6 +703,13 @@ class VodViewModel(
         }
     }
 
+    private data class LibrarySnapshot(
+        val continueWatching: List<VodLibraryEntity>,
+        val recentPlaybackHistory: List<VodLibraryEntity>,
+        val myList: List<VodLibraryEntity>,
+        val historyEntries: List<PlaybackHistoryItem>,
+    )
+
     private data class SourceSnapshot(
         val hasEnabledAddons: Boolean,
         val isSettingUpBuiltInAddon: Boolean,
@@ -657,6 +747,7 @@ class VodViewModel(
             providerVodRepository: ProviderVodRepository? = null,
             streamingServerRepository: StreamingServerRepository? = null,
             torrentSessionStore: TorrentLaunchSessionStore? = null,
+            playbackHistoryRepository: PlaybackHistoryRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -666,6 +757,7 @@ class VodViewModel(
                         providerVodRepository = providerVodRepository,
                         streamingServerRepository = streamingServerRepository,
                         torrentSessionStore = torrentSessionStore,
+                        playbackHistoryRepository = playbackHistoryRepository,
                     )
                 }
             }

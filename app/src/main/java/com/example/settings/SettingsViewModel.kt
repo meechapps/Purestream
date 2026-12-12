@@ -17,10 +17,14 @@ import com.example.settings.data.DeveloperSettings
 import com.example.settings.data.DeveloperSettingsRepository
 import com.example.settings.data.GuideSettings
 import com.example.settings.data.GuideSettingsRepository
+import com.example.settings.data.HistorySettings
+import com.example.settings.data.HistorySettingsRepository
 import com.example.settings.data.PlaybackSettings
 import com.example.settings.data.PlaybackSettingsRepository
 import com.example.streaming.StreamingServerConnectionState
 import com.example.streaming.StreamingServerRepository
+import com.example.vpn.WarpVpnRepository
+import com.example.vpn.WarpVpnState
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -35,11 +39,13 @@ data class SettingsUiState(
     val guideSettings: GuideSettings = GuideSettings(),
     val guideProgrammeCount: Int = 0,
     val appearanceSettings: AppearanceSettings = AppearanceSettings(),
+    val historySettings: HistorySettings = HistorySettings(),
     val assistantSettings: AssistantSettings = AssistantSettings(),
     val developerSettings: DeveloperSettings = DeveloperSettings(),
     val hiddenChannelCount: Int = 0,
     val isAssistantConfigured: Boolean = true,
     val streamingServerState: StreamingServerConnectionState = StreamingServerConnectionState(),
+    val warpVpnState: WarpVpnState = WarpVpnState(),
 )
 
 class SettingsViewModel(
@@ -53,6 +59,8 @@ class SettingsViewModel(
     private val channelRepository: ChannelRepository? = null,
     private val appearanceSettingsRepository: AppearanceSettingsRepository? = null,
     private val streamingServerRepository: StreamingServerRepository? = null,
+    private val warpVpnRepository: WarpVpnRepository? = null,
+    private val historySettingsRepository: HistorySettingsRepository? = null,
     private val isAssistantConfigured: Boolean = true,
 ) : ViewModel() {
 
@@ -69,8 +77,16 @@ class SettingsViewModel(
         developerSettingsRepository?.settings ?: flowOf(DeveloperSettings()),
         appearanceSettingsRepository?.settings ?: flowOf(AppearanceSettings()),
         streamingServerRepository?.connectionState ?: flowOf(StreamingServerConnectionState()),
-    ) { developerSettings, appearanceSettings, streamingServerState ->
-        Triple(developerSettings, appearanceSettings, streamingServerState)
+        warpVpnRepository?.vpnState ?: flowOf(WarpVpnState()),
+        historySettingsRepository?.settings ?: flowOf(HistorySettings()),
+    ) { developerSettings, appearanceSettings, streamingServerState, warpVpnState, historySettings ->
+        ExtraSettingsSnapshot(
+            developerSettings = developerSettings,
+            appearanceSettings = appearanceSettings,
+            streamingServerState = streamingServerState,
+            warpVpnState = warpVpnState,
+            historySettings = historySettings,
+        )
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -79,19 +95,21 @@ class SettingsViewModel(
         guideSettingsRepository.settings,
         assistantSettingsRepository.settings,
         extraSettingsFlow,
-    ) { counts, playbackSettings, guideSettings, assistantSettings, (developerSettings, appearanceSettings, streamingServerState) ->
+    ) { counts, playbackSettings, guideSettings, assistantSettings, extra ->
         SettingsUiState(
             playlistCount = counts.playlistCount,
             addonCount = counts.addonCount,
             playbackSettings = playbackSettings,
             guideSettings = guideSettings,
             guideProgrammeCount = counts.guideProgrammeCount,
-            appearanceSettings = appearanceSettings,
+            appearanceSettings = extra.appearanceSettings,
+            historySettings = extra.historySettings,
             assistantSettings = assistantSettings,
-            developerSettings = developerSettings,
+            developerSettings = extra.developerSettings,
             hiddenChannelCount = counts.hiddenChannelCount,
             isAssistantConfigured = isAssistantConfigured,
-            streamingServerState = streamingServerState,
+            streamingServerState = extra.streamingServerState,
+            warpVpnState = extra.warpVpnState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,6 +148,14 @@ class SettingsViewModel(
         val hiddenChannelCount: Int,
     )
 
+    private data class ExtraSettingsSnapshot(
+        val developerSettings: DeveloperSettings,
+        val appearanceSettings: AppearanceSettings,
+        val streamingServerState: StreamingServerConnectionState,
+        val warpVpnState: WarpVpnState,
+        val historySettings: HistorySettings,
+    )
+
     companion object {
         fun provideFactory(
             playlistRepository: PlaylistRepository,
@@ -142,6 +168,8 @@ class SettingsViewModel(
             channelRepository: ChannelRepository? = null,
             appearanceSettingsRepository: AppearanceSettingsRepository? = null,
             streamingServerRepository: StreamingServerRepository? = null,
+            warpVpnRepository: WarpVpnRepository? = null,
+            historySettingsRepository: HistorySettingsRepository? = null,
             isAssistantConfigured: Boolean = true,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
@@ -157,6 +185,8 @@ class SettingsViewModel(
                         channelRepository = channelRepository,
                         appearanceSettingsRepository = appearanceSettingsRepository,
                         streamingServerRepository = streamingServerRepository,
+                        warpVpnRepository = warpVpnRepository,
+                        historySettingsRepository = historySettingsRepository,
                         isAssistantConfigured = isAssistantConfigured,
                     )
                 }

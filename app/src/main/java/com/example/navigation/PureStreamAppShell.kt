@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -114,6 +115,8 @@ import com.example.settings.AppearanceSettingsScreen
 import com.example.settings.AppearanceSettingsViewModel
 import com.example.settings.GuideSettingsScreen
 import com.example.settings.GuideSettingsViewModel
+import com.example.settings.HistorySettingsScreen
+import com.example.settings.HistorySettingsViewModel
 import com.example.settings.PlaybackSettingsScreen
 import com.example.settings.PlaybackSettingsViewModel
 import com.example.settings.SettingsScreen
@@ -142,6 +145,9 @@ import com.example.vod.VodDetailsScreen
 import com.example.vod.VodDetailsViewModel
 import com.example.vod.VodScreen
 import com.example.vod.VodViewModel
+import com.example.vpn.WarpSettingsScreen
+import com.example.vpn.WarpSettingsViewModel
+import com.example.vpn.WarpVpnState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,6 +162,9 @@ fun PureStreamAppShell(
     )
     val developerSettings by appContainer.developerSettingsRepository.settings.collectAsStateWithLifecycle(
         initialValue = DeveloperSettings(),
+    )
+    val warpVpnState by appContainer.warpVpnRepository.vpnState.collectAsStateWithLifecycle(
+        initialValue = WarpVpnState(),
     )
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -192,6 +201,11 @@ fun PureStreamAppShell(
             }
             is CommandAction.OpenVodSession -> {
                 navController.navigate(vodPlayerRoute(action.sessionId)) {
+                    launchSingleTop = true
+                }
+            }
+            is CommandAction.OpenTorrentConnect -> {
+                navController.navigate(torrentConnectRoute(action.torrentSessionId)) {
                     launchSingleTop = true
                 }
             }
@@ -367,6 +381,41 @@ fun PureStreamAppShell(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
+                                actions = {
+                                    if (warpVpnState.isConnected) {
+                                        Surface(
+                                            onClick = { navController.navigate(ROUTE_WARP_SETTINGS) },
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                            ),
+                                            modifier = Modifier
+                                                .padding(end = 12.dp)
+                                                .testTag("warp_topbar_badge"),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Shield,
+                                                    contentDescription = stringResource(R.string.warp_nav_badge),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.warp_nav_badge),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
                                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                                     containerColor = Color.Transparent,
                                     titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -467,6 +516,7 @@ fun PureStreamAppShell(
                                         currentDestination?.hierarchy?.any { it.route == destination.route } == true
                                     },
                                     showAssistantItem = assistantUiState.isEnabled,
+                                    isWarpConnected = warpVpnState.isConnected,
                                     onDestinationClick = { destination ->
                                         if (destination == activeTopLevelDestination &&
                                             destination.isImmersiveOnTv &&
@@ -617,6 +667,7 @@ private fun TvCollapsingNavRail(
     focusOnRevealDestination: TopLevelDestination?,
     isDestinationSelected: (TopLevelDestination) -> Boolean,
     showAssistantItem: Boolean,
+    isWarpConnected: Boolean,
     onDestinationClick: (TopLevelDestination) -> Unit,
     onAssistantClick: () -> Unit,
 ) {
@@ -701,6 +752,35 @@ private fun TvCollapsingNavRail(
                         }
                     },
                 )
+            }
+
+            if (isWarpConnected) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .testTag("tv_nav_warp_badge"),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = stringResource(R.string.warp_nav_badge),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    AnimatedVisibility(visible = isExpanded) {
+                        Row {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.warp_nav_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -860,6 +940,7 @@ private fun PureStreamNavHost(
                     providerVodRepository = appContainer.providerVodRepository,
                     streamingServerRepository = appContainer.streamingServerRepository,
                     torrentSessionStore = appContainer.torrentLaunchSessionStore,
+                    playbackHistoryRepository = appContainer.playbackHistoryRepository,
                 ),
             )
             VodScreen(
@@ -875,6 +956,12 @@ private fun PureStreamNavHost(
                 },
                 onLaunchTorrentConnect = { torrentSessionId ->
                     navController.navigate(torrentConnectRoute(torrentSessionId))
+                },
+                onPlayVodSession = { sessionId ->
+                    navController.navigate(vodPlayerRoute(sessionId))
+                },
+                onPlayChannel = { channelId ->
+                    navController.navigate(playerRoute(channelId, ALL_CHANNELS_GROUP_KEY))
                 },
             )
         }
@@ -913,6 +1000,7 @@ private fun PureStreamNavHost(
                     vodRepository = appContainer.vodRepository,
                     streamingServerRepository = appContainer.streamingServerRepository,
                     torrentSessionStore = appContainer.torrentLaunchSessionStore,
+                    playbackSettingsRepository = appContainer.playbackSettingsRepository,
                 ),
             )
             VodDetailsScreen(
@@ -939,6 +1027,8 @@ private fun PureStreamNavHost(
                     channelRepository = appContainer.channelRepository,
                     appearanceSettingsRepository = appContainer.appearanceSettingsRepository,
                     streamingServerRepository = appContainer.streamingServerRepository,
+                    warpVpnRepository = appContainer.warpVpnRepository,
+                    historySettingsRepository = appContainer.historySettingsRepository,
                     isAssistantConfigured = appContainer.isAssistantAvailable,
                 ),
             )
@@ -956,6 +1046,9 @@ private fun PureStreamNavHost(
                 onNavigateToStreamingServer = {
                     navController.navigate(ROUTE_STREAMING_SERVER_SETTINGS)
                 },
+                onNavigateToWarpSettings = {
+                    navController.navigate(ROUTE_WARP_SETTINGS)
+                },
                 onNavigateToPlaybackSettings = {
                     navController.navigate(ROUTE_PLAYBACK_SETTINGS)
                 },
@@ -964,6 +1057,9 @@ private fun PureStreamNavHost(
                 },
                 onNavigateToAppearanceSettings = {
                     navController.navigate(ROUTE_APPEARANCE_SETTINGS)
+                },
+                onNavigateToHistorySettings = {
+                    navController.navigate(ROUTE_HISTORY_SETTINGS)
                 },
             )
         }
@@ -1025,6 +1121,18 @@ private fun PureStreamNavHost(
                 onNavigateBack = { navController.popBackStack() },
             )
         }
+        composable(ROUTE_HISTORY_SETTINGS) {
+            val viewModel: HistorySettingsViewModel = viewModel(
+                factory = HistorySettingsViewModel.provideFactory(
+                    historySettingsRepository = appContainer.historySettingsRepository,
+                    playbackHistoryRepository = appContainer.playbackHistoryRepository,
+                ),
+            )
+            HistorySettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
         composable(ROUTE_PLAYLISTS) {
             val viewModel: PlaylistsViewModel = viewModel(
                 factory = PlaylistsViewModel.provideFactory(
@@ -1046,6 +1154,17 @@ private fun PureStreamNavHost(
                 ),
             )
             StreamingServerSettingsScreen(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable(ROUTE_WARP_SETTINGS) {
+            val viewModel: WarpSettingsViewModel = viewModel(
+                factory = WarpSettingsViewModel.provideFactory(
+                    warpVpnRepository = appContainer.warpVpnRepository,
+                ),
+            )
+            WarpSettingsScreen(
                 viewModel = viewModel,
                 onNavigateBack = { navController.popBackStack() },
             )

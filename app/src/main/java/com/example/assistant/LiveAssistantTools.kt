@@ -8,7 +8,15 @@ import com.example.live.data.ChannelMetadata
 import com.example.live.data.ChannelRepository
 
 import com.example.guide.data.GuideRepository
+import com.example.history.PlaybackHistoryItem
+import com.example.history.PlaybackHistoryKind
+import com.example.history.PlaybackHistoryRepository
+import com.example.streaming.StreamingServerRepository
+import com.example.streaming.TorrentLaunchSessionStore
+import com.example.vod.data.VodHistoryResumeOutcome
 import com.example.vod.data.VodRepository
+import com.example.vod.formatHistoryWhenLabel
+import kotlinx.coroutines.flow.first
 import java.text.DateFormat
 import java.util.Date
 
@@ -24,6 +32,8 @@ object LiveAssistantToolNames {
     const val GET_TITLE_DETAILS = "get_title_details"
     const val LIST_STREAMS = "list_streams"
     const val PLAY_STREAM = "play_stream"
+    const val GET_RECENT_HISTORY = "get_recent_history"
+    const val PLAY_LAST_WATCHED = "play_last_watched"
 }
 
 internal fun sanitizeMetadataText(value: String): String {
@@ -49,7 +59,30 @@ fun registerLiveTvTools(
     commandRouter: CommandRouter,
     guideRepository: GuideRepository,
     vodRepository: VodRepository? = null,
+    playbackHistoryRepository: PlaybackHistoryRepository? = null,
+    streamingServerRepository: StreamingServerRepository? = null,
+    torrentSessionStore: TorrentLaunchSessionStore? = null,
 ) {
+    val resolvedHistoryRepository: PlaybackHistoryRepository? = playbackHistoryRepository
+        ?: vodRepository?.let { vod ->
+            PlaybackHistoryRepository(
+                channelRepository = channelRepository,
+                vodRepository = vod,
+            )
+        }
+
+    suspend fun loadRecentHistoryItems(limit: Int): List<PlaybackHistoryItem> {
+        val capped = limit.coerceIn(1, 10)
+        return if (resolvedHistoryRepository != null) {
+            resolvedHistoryRepository.getRecentHistory(limit = capped)
+        } else {
+            channelRepository.observeRecentWatchedChannels(capped)
+                .first()
+                .map { PlaybackHistoryRepository.mapChannelToItem(it) }
+                .take(capped)
+        }
+    }
+
     toolRegistry.register(
         ToolDefinition(
             name = LiveAssistantToolNames.SEARCH_CHANNELS,
@@ -558,4 +591,135 @@ fun registerLiveTvTools(
             ),
         )
     }
+
+    toolRegistry.register(
+        ToolDefinition(
+            name = LiveAssistantToolNames.GET_RECENT_HISTORY,
+            description = "Get recently watched Live TV channels, movies, and episodes (up to 10 entries). Returns only ids, titles, channel or group names, kind, and timestamps.",
+            parameters = listOf(
+                ToolParameter(
+                    name = "limit",
+                    description = "Maximum number of recent history entries to return (1 to 10, default 10).",
+                    type = ToolParamType.INTEGER,
+                    required = false,
+                ),
+            ),
+            handler = { args ->
+                val limit = (args.long("limit")?.toInt() ?: 10).coerceIn(1, 10)
+                val items = loadRecentHistoryItems(limit)
+                ToolResult.Success(
+                    data = mapOf(
+                        "count" to items.size,
+                        "history" to items.map { item ->
+                            mapOf(
+                                "id" to sanitizeMetadataText(item.idForAssistant),
+                                "kind" to when (item.kind) {
+                                    PlaybackHistoryKind.LIVE -> "live"
+                                    PlaybackHistoryKind.MOVIE -> "movie"
+                                    PlaybackHistoryKind.EPISODE -> "episode"
+                                },
+                                "title" to sanitizeMetadataText(item.title),
+                                "channel_or_group" to sanitizeMetadataText(item.channelOrGroup),
+                                "watched_at" to formatHistoryWhenLabel(item.watchedAtMs),
+                                "timestamp_ms" to item.watchedAtMs,
+                            )
+                        },
+                    ),
+                )
+            },
+        ),
+    )
+
+    toolRegistry.register(
+        ToolDefinition(
+            name = LiveAssistantToolNames.PLAY_LAST_WATCHED,
+            description = "Resume playback of the most recently watched Live TV channel, movie, or episode from playback history.",
+            parameters = emptyList(),
+            handler = {
+                val mostRecent = loadRecentHistoryItems(10).firstOrNull()
+                    ?: return@ToolDefinition ToolResult.Error("No recent playback history found.")
+
+                if (mostRecent.isUnavailable) {
+                    return@ToolDefinition ToolResult.Error(
+                        "Cannot resume '${sanitizeMetadataText(mostRecent.title)}' because its addon was removed.",
+                    )
+                }
+
+                val kindLabel = when (mostRecent.kind) {
+                    PlaybackHistoryKind.LIVE -> "live"
+                    PlaybackHistoryKind.MOVIE -> "movie"
+                    PlaybackHistoryKind.EPISODE -> "episode"
+                }
+
+                if (mostRecent.isLive && mostRecent.channelId != null) {
+                    when (val result = commandRouter.execute(AppCommand.PlayChannel(channelId = mostRecent.channelId))) {
+                        is CommandResult.Executed -> ToolResult.Success(
+                            data = mapOf(
+                                "status" to "playing",
+                                "kind" to kindLabel,
+                                "id" to mostRecent.channelId.toString(),
+                                "title" to sanitizeMetadataText(mostRecent.title),
+                                "channel_or_group" to sanitizeMetadataText(mostRecent.channelOrGroup),
+                                "timestamp_ms" to mostRecent.watchedAtMs,
+                            ),
+                        )
+                        is CommandResult.NotFound -> ToolResult.Error(sanitizeMetadataText(result.reason))
+                        is CommandResult.Unavailable -> ToolResult.Error(sanitizeMetadataText(result.reason))
+                        is CommandResult.Rejected -> ToolResult.Error(sanitizeMetadataText(result.reason))
+                        is CommandResult.Unsupported -> ToolResult.Error(sanitizeMetadataText(result.reason))
+                        is CommandResult.SearchResults -> ToolResult.Error("Unexpected command result.")
+                    }
+                } else {
+                    val vodEntity = mostRecent.vodEntity
+                        ?: return@ToolDefinition ToolResult.Error(
+                            "Could not resume '${sanitizeMetadataText(mostRecent.title)}'.",
+                        )
+                    val repo = vodRepository
+                        ?: return@ToolDefinition ToolResult.Error(
+                            "On-demand playback is unavailable right now.",
+                        )
+                    val serverConnected = streamingServerRepository?.connectionState?.value?.isConnected == true
+                    when (
+                        val outcome = repo.resumeFromHistoryEntity(
+                            entry = vodEntity,
+                            streamingServerConnected = serverConnected,
+                            torrentSessionStore = torrentSessionStore,
+                        )
+                    ) {
+                        is VodHistoryResumeOutcome.VodSession -> {
+                            commandRouter.openVodSession(outcome.sessionId)
+                            ToolResult.Success(
+                                data = mapOf(
+                                    "status" to "playing",
+                                    "kind" to kindLabel,
+                                    "id" to sanitizeMetadataText(mostRecent.idForAssistant),
+                                    "title" to sanitizeMetadataText(mostRecent.title),
+                                    "channel_or_group" to sanitizeMetadataText(mostRecent.channelOrGroup),
+                                    "timestamp_ms" to mostRecent.watchedAtMs,
+                                ),
+                            )
+                        }
+                        is VodHistoryResumeOutcome.TorrentSession -> {
+                            commandRouter.openTorrentConnect(outcome.torrentSessionId)
+                            ToolResult.Success(
+                                data = mapOf(
+                                    "status" to "playing",
+                                    "kind" to kindLabel,
+                                    "id" to sanitizeMetadataText(mostRecent.idForAssistant),
+                                    "title" to sanitizeMetadataText(mostRecent.title),
+                                    "channel_or_group" to sanitizeMetadataText(mostRecent.channelOrGroup),
+                                    "timestamp_ms" to mostRecent.watchedAtMs,
+                                ),
+                            )
+                        }
+                        VodHistoryResumeOutcome.NotFound -> {
+                            ToolResult.Error(
+                                "Could not resume '${sanitizeMetadataText(mostRecent.title)}'. No playable stream was found.",
+                            )
+                        }
+                    }
+                }
+            },
+        ),
+    )
 }

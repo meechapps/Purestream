@@ -11,11 +11,15 @@ import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
 import com.example.addons.data.StremioSubtitleTrack
 import com.example.core.database.ProviderVodIdUtils
+import com.example.settings.data.PlaybackSettings
+import com.example.settings.data.PlaybackSettingsRepository
+import com.example.settings.data.StreamOrderPreference
 import com.example.streaming.StreamingServerConnectionState
 import com.example.streaming.StreamingServerRepository
 import com.example.streaming.TorrentLaunchSessionStore
 import com.example.streaming.TorrentLaunchSpec
 import com.example.vod.data.AddonStreamsGroup
+import com.example.vod.data.PlaybackHistorySanitizer
 import com.example.vod.data.VodRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +51,8 @@ data class VodDetailsUiState(
     val streamStatuses: List<AddonStatusItem> = emptyList(),
     val addonSubtitles: List<StremioSubtitleTrack> = emptyList(),
     val streamingServerState: StreamingServerConnectionState = StreamingServerConnectionState(),
+    val streamOrderPreference: StreamOrderPreference = StreamOrderPreference.DIRECT_FIRST,
+    val showTorrentStreams: Boolean = true,
 )
 
 class VodDetailsViewModel(
@@ -55,6 +61,7 @@ class VodDetailsViewModel(
     private val vodRepository: VodRepository,
     private val streamingServerRepository: StreamingServerRepository? = null,
     private val torrentSessionStore: TorrentLaunchSessionStore? = null,
+    private val playbackSettingsRepository: PlaybackSettingsRepository? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalDetailsState())
@@ -65,7 +72,8 @@ class VodDetailsViewModel(
         localState,
         vodRepository.observeLibraryEntry(type = type, metaId = metaId),
         streamingServerRepository?.connectionState ?: flowOf(StreamingServerConnectionState()),
-    ) { local, libraryEntry, streamingServerState ->
+        playbackSettingsRepository?.settings ?: flowOf(PlaybackSettings()),
+    ) { local, libraryEntry, streamingServerState, playbackSettings ->
         val details = local.details
         val allVideos = details?.videos.orEmpty()
         val seasons = allVideos.map { it.season }.distinct().sorted()
@@ -78,6 +86,13 @@ class VodDetailsViewModel(
         val chosenEpisode = episodes.firstOrNull { it.id == local.selectedEpisodeId }
             ?: episodes.firstOrNull { it.id == libraryEntry?.lastEpisodeId }
             ?: episodes.firstOrNull()
+        val visibleStreamGroups = if (playbackSettings.showTorrentStreams) {
+            local.streamGroups
+        } else {
+            local.streamGroups.map { grp ->
+                grp.copy(streams = grp.streams.filterNot { it.isTorrentOnly })
+            }
+        }
 
         VodDetailsUiState(
             isLoadingDetails = local.isLoadingDetails,
@@ -95,10 +110,12 @@ class VodDetailsViewModel(
             selectedEpisode = chosenEpisode,
             isStreamSheetOpen = local.isStreamSheetOpen,
             isLoadingStreams = local.isLoadingStreams,
-            streamGroups = local.streamGroups,
+            streamGroups = visibleStreamGroups,
             streamStatuses = local.streamStatuses,
             addonSubtitles = local.addonSubtitles,
             streamingServerState = streamingServerState,
+            streamOrderPreference = playbackSettings.streamOrder,
+            showTorrentStreams = playbackSettings.showTorrentStreams,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -231,7 +248,7 @@ class VodDetailsViewModel(
         val state = uiState.value
         val details = state.details ?: return
         val store = torrentSessionStore ?: return
-        if (!state.streamingServerState.isConnected) return
+        if (!state.showTorrentStreams || !state.streamingServerState.isConnected) return
         val torrentSpec = stream.torrentSpec ?: return
 
         val selectedEpisode = state.selectedEpisode
@@ -263,13 +280,22 @@ class VodDetailsViewModel(
                 0L
             }
             val resumeMs = torrentSpecificResumeMs.takeIf { it > 0L } ?: titleFallbackResumeMs
+            val streamKey = PlaybackHistorySanitizer.buildTorrentKey(
+                infoHash = torrentSpec.infoHash,
+                fileIdx = torrentSpec.fileIdx,
+            )
+            val safeFilename = PlaybackHistorySanitizer.sanitizeFilename(
+                stream.filename?.takeIf { it.isNotBlank() } ?: torrentSpec.displayName,
+            )
+            val safeStreamName = PlaybackHistorySanitizer.sanitizeText(stream.displayHeadline)
+            val safeAddonName = PlaybackHistorySanitizer.sanitizeText(stream.addonName)
             val launchSpec = store.createSession { sessionId ->
                 TorrentLaunchSpec(
                     sessionId = sessionId,
                     infoHash = torrentSpec.infoHash,
                     explicitFileIdx = torrentSpec.fileIdx,
                     sources = torrentSpec.sources,
-                    filenameHint = stream.filename?.takeIf { it.isNotBlank() } ?: torrentSpec.displayName,
+                    filenameHint = safeFilename.ifBlank { null },
                     title = details.name,
                     subtitle = subtitleLabel,
                     metaId = details.id,
@@ -279,8 +305,12 @@ class VodDetailsViewModel(
                     season = selectedEpisode?.season,
                     episodeNumber = selectedEpisode?.episode,
                     posterUrl = details.posterUrl,
-                    streamName = stream.displayHeadline,
+                    streamName = safeStreamName,
                     resumePositionMs = resumeMs,
+                    sourceAddonId = stream.addonId,
+                    sourceAddonManifestId = stream.addonManifestId,
+                    sourceAddonName = safeAddonName,
+                    streamKey = streamKey,
                 )
             }
             dismissStreamSheet()
@@ -380,6 +410,7 @@ class VodDetailsViewModel(
             vodRepository: VodRepository,
             streamingServerRepository: StreamingServerRepository? = null,
             torrentSessionStore: TorrentLaunchSessionStore? = null,
+            playbackSettingsRepository: PlaybackSettingsRepository? = null,
         ): ViewModelProvider.Factory {
             return viewModelFactory {
                 initializer {
@@ -389,6 +420,7 @@ class VodDetailsViewModel(
                         vodRepository = vodRepository,
                         streamingServerRepository = streamingServerRepository,
                         torrentSessionStore = torrentSessionStore,
+                        playbackSettingsRepository = playbackSettingsRepository,
                     )
                 }
             }

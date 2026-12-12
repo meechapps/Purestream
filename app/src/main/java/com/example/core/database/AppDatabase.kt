@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProviderVodItemEntity::class,
         PlaylistGroupOverrideEntity::class,
     ],
-    version = 8,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -283,6 +283,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN isCompleted INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN sourceAddonId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN sourceAddonManifestId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN sourceAddonName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vod_library ADD COLUMN streamKey TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -297,6 +312,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
                 .build()
         }

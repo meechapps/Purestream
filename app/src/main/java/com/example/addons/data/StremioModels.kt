@@ -258,6 +258,7 @@ object MagnetUriParser {
 data class StremioStream(
     val addonId: Long = 0L,
     val addonName: String = "",
+    val addonManifestId: String = "",
     val name: String = "",
     val title: String = "",
     val description: String = "",

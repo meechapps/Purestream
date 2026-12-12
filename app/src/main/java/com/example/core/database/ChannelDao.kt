@@ -174,6 +174,18 @@ interface ChannelDao {
     @Query("UPDATE channels SET lastWatchedAt = :timestamp WHERE id = :channelId")
     suspend fun recordWatched(channelId: Long, timestamp: Long)
 
+    @Query("SELECT * FROM channels WHERE isHidden = 0 AND isGroupHidden = 0 AND lastWatchedAt > 0 ORDER BY lastWatchedAt DESC, id DESC LIMIT :limit")
+    fun observeRecentWatchedChannels(limit: Int = 20): Flow<List<ChannelEntity>>
+
+    @Query("UPDATE channels SET lastWatchedAt = 0 WHERE id = :channelId")
+    suspend fun clearChannelWatchHistory(channelId: Long)
+
+    @Query("UPDATE channels SET lastWatchedAt = 0 WHERE lastWatchedAt > 0")
+    suspend fun clearAllWatchHistory()
+
+    @Query("UPDATE channels SET lastWatchedAt = 0 WHERE lastWatchedAt > 0 AND lastWatchedAt < :cutoffMs")
+    suspend fun pruneWatchHistoryOlderThan(cutoffMs: Long)
+
     // Fast O(1) indexed zapping queries for regular / all-channels groups
     @Query(
         """

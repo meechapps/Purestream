@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -72,6 +73,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,6 +84,7 @@ import com.example.addons.data.AddonStatusItem
 import com.example.addons.data.StremioMetaDetails
 import com.example.addons.data.StremioMetaVideo
 import com.example.addons.data.StremioStream
+import com.example.settings.data.StreamOrderPreference
 import com.example.ui.theme.LocalAdaptiveLayoutInfo
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
@@ -219,6 +223,9 @@ fun VodDetailsScreen(
                             details = details,
                             inMyList = uiState.inMyList,
                             selectedEpisode = uiState.selectedEpisode,
+                            resumePositionMs = uiState.resumePositionMs,
+                            resumeDurationMs = uiState.resumeDurationMs,
+                            resumeEpisodeId = uiState.resumeEpisodeId,
                             isLaunchingPlayback = uiState.isLaunchingProviderPlayback,
                             watchFocusRequester = watchFocusRequester,
                             onWatchClick = { viewModel.onWatchClicked(onPlaySession) },
@@ -245,6 +252,9 @@ fun VodDetailsScreen(
                             selectedSeason = uiState.selectedSeason,
                             episodes = uiState.seasonEpisodes,
                             selectedEpisodeId = uiState.selectedEpisode?.id,
+                            resumeEpisodeId = uiState.resumeEpisodeId,
+                            resumePositionMs = uiState.resumePositionMs,
+                            resumeDurationMs = uiState.resumeDurationMs,
                             onSelectSeason = viewModel::selectSeason,
                             onSelectEpisode = { episode ->
                                 viewModel.onEpisodeClicked(episode, onPlaySession)
@@ -257,7 +267,8 @@ fun VodDetailsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .testTag("vod_details_phone_list"),
                 contentPadding = PaddingValues(bottom = 48.dp),
             ) {
                 item(key = "hero_phone") {
@@ -265,6 +276,9 @@ fun VodDetailsScreen(
                         details = details,
                         inMyList = uiState.inMyList,
                         selectedEpisode = uiState.selectedEpisode,
+                        resumePositionMs = uiState.resumePositionMs,
+                        resumeDurationMs = uiState.resumeDurationMs,
+                        resumeEpisodeId = uiState.resumeEpisodeId,
                         isLaunchingPlayback = uiState.isLaunchingProviderPlayback,
                         watchFocusRequester = watchFocusRequester,
                         onWatchClick = { viewModel.onWatchClicked(onPlaySession) },
@@ -292,9 +306,14 @@ fun VodDetailsScreen(
                         items = uiState.seasonEpisodes,
                         key = { "ep_${it.id}" },
                     ) { episode ->
+                        val isResumeEpisode = uiState.resumePositionMs > 0L &&
+                            (uiState.resumeEpisodeId == episode.id)
                         EpisodeRowCard(
                             episode = episode,
                             isSelected = episode.id == uiState.selectedEpisode?.id,
+                            isResumeEpisode = isResumeEpisode,
+                            resumePositionMs = if (isResumeEpisode) uiState.resumePositionMs else 0L,
+                            resumeDurationMs = if (isResumeEpisode) uiState.resumeDurationMs else 0L,
                             onClick = { viewModel.onEpisodeClicked(episode, onPlaySession) },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
                         )
@@ -317,6 +336,8 @@ fun VodDetailsScreen(
                 groups = uiState.streamGroups,
                 statuses = uiState.streamStatuses,
                 isStreamingServerConnected = uiState.streamingServerState.isConnected,
+                streamOrderPreference = uiState.streamOrderPreference,
+                showTorrentStreams = uiState.showTorrentStreams,
                 onSelectDirectStream = { stream ->
                     viewModel.launchDirectStream(stream, onPlaySession)
                 },
@@ -340,11 +361,27 @@ private fun DetailsBackdropAndHeader(
     details: StremioMetaDetails,
     inMyList: Boolean,
     selectedEpisode: StremioMetaVideo?,
+    resumePositionMs: Long,
+    resumeDurationMs: Long,
+    resumeEpisodeId: String,
     isLaunchingPlayback: Boolean,
     watchFocusRequester: FocusRequester,
     onWatchClick: () -> Unit,
     onToggleMyList: () -> Unit,
 ) {
+    val canResumeSelection = resumePositionMs > 0L &&
+        (selectedEpisode == null || resumeEpisodeId.isBlank() || resumeEpisodeId == selectedEpisode.id)
+    val resumeProgressInfo = remember(canResumeSelection, resumePositionMs, resumeDurationMs) {
+        if (canResumeSelection) {
+            buildPlaybackHistoryProgressInfo(
+                positionMs = resumePositionMs,
+                durationMs = resumeDurationMs,
+                isCompleted = false,
+            )
+        } else {
+            null
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -498,14 +535,19 @@ private fun DetailsBackdropAndHeader(
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (selectedEpisode != null) {
-                                stringResource(
+                            text = when {
+                                canResumeSelection && selectedEpisode != null -> stringResource(
+                                    R.string.vod_resume_episode,
+                                    selectedEpisode.season,
+                                    selectedEpisode.episode,
+                                )
+                                canResumeSelection -> stringResource(R.string.vod_resume_button)
+                                selectedEpisode != null -> stringResource(
                                     R.string.vod_watch_episode,
                                     selectedEpisode.season,
                                     selectedEpisode.episode,
                                 )
-                            } else {
-                                stringResource(R.string.vod_watch_button)
+                                else -> stringResource(R.string.vod_watch_button)
                             },
                         )
                     }
@@ -529,6 +571,60 @@ private fun DetailsBackdropAndHeader(
                                 if (inMyList) R.string.vod_in_my_list else R.string.vod_add_my_list,
                             ),
                         )
+                    }
+                }
+
+                if (resumeProgressInfo != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("vod_details_resume_indicator"),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { resumeProgressInfo.progressFraction },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (resumeProgressInfo.positionAndDurationLabel.isNotBlank()) {
+                                    resumeProgressInfo.positionAndDurationLabel
+                                } else {
+                                    stringResource(
+                                        R.string.vod_resume_at_time,
+                                        formatVodClockTime(resumePositionMs),
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            val rightBadge = buildString {
+                                if (resumeProgressInfo.percentWatched > 0) {
+                                    append("${resumeProgressInfo.percentWatched}%")
+                                }
+                                if (resumeProgressInfo.remainingLabel.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(resumeProgressInfo.remainingLabel)
+                                }
+                            }
+                            if (rightBadge.isNotBlank()) {
+                                Text(
+                                    text = rightBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -582,6 +678,9 @@ private fun SeasonAndEpisodesSection(
     selectedSeason: Int?,
     episodes: List<StremioMetaVideo>,
     selectedEpisodeId: String?,
+    resumeEpisodeId: String,
+    resumePositionMs: Long,
+    resumeDurationMs: Long,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (StremioMetaVideo) -> Unit,
 ) {
@@ -600,9 +699,13 @@ private fun SeasonAndEpisodesSection(
                 items = episodes,
                 key = { "ep_wide_${it.id}" },
             ) { episode ->
+                val isResumeEpisode = resumePositionMs > 0L && resumeEpisodeId == episode.id
                 EpisodeRowCard(
                     episode = episode,
                     isSelected = episode.id == selectedEpisodeId,
+                    isResumeEpisode = isResumeEpisode,
+                    resumePositionMs = if (isResumeEpisode) resumePositionMs else 0L,
+                    resumeDurationMs = if (isResumeEpisode) resumeDurationMs else 0L,
                     onClick = { onSelectEpisode(episode) },
                 )
             }
@@ -650,9 +753,23 @@ private fun SeasonSelectorRow(
 private fun EpisodeRowCard(
     episode: StremioMetaVideo,
     isSelected: Boolean,
+    isResumeEpisode: Boolean = false,
+    resumePositionMs: Long = 0L,
+    resumeDurationMs: Long = 0L,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val resumeProgress = remember(isResumeEpisode, resumePositionMs, resumeDurationMs) {
+        if (isResumeEpisode && resumePositionMs > 0L) {
+            buildPlaybackHistoryProgressInfo(
+                positionMs = resumePositionMs,
+                durationMs = resumeDurationMs,
+                isCompleted = false,
+            )
+        } else {
+            null
+        }
+    }
     val shape = RoundedCornerShape(14.dp)
     Surface(
         onClick = onClick,
@@ -676,48 +793,87 @@ private fun EpisodeRowCard(
             .tvFocusStyle(shape)
             .testTag("vod_episode_${episode.season}_${episode.episode}"),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "E${episode.episode}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = episode.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (episode.overview.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
                     Text(
-                        text = episode.overview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "E${episode.episode}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = episode.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (resumeProgress != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("vod_episode_resume_${episode.season}_${episode.episode}"),
+                            ) {
+                                Text(
+                                    text = if (resumeProgress.percentWatched > 0) {
+                                        stringResource(R.string.vod_resume_badge_percent, resumeProgress.percentWatched)
+                                    } else {
+                                        stringResource(R.string.vod_resume_badge)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (episode.overview.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = episode.overview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = stringResource(R.string.vod_watch_button),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
-            Icon(
-                imageVector = Icons.Outlined.PlayArrow,
-                contentDescription = stringResource(R.string.vod_watch_button),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            if (resumeProgress != null) {
+                LinearProgressIndicator(
+                    progress = { resumeProgress.progressFraction },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                )
+            }
         }
     }
 }
@@ -728,12 +884,76 @@ enum class StreamSortOption {
     SIZE,
 }
 
-private data class StreamPickerRowItem(
+internal data class StreamPickerRowItem(
     val addonId: Long,
     val addonName: String,
     val indexInGroup: Int,
     val stream: StremioStream,
 )
+
+internal fun buildOrderedStreamRows(
+    groups: List<AddonStreamsGroup>,
+    streamOrderPreference: StreamOrderPreference,
+    sortOption: StreamSortOption,
+    showTorrentStreams: Boolean,
+): List<StreamPickerRowItem> {
+    val flattenedByGroup = groups.map { grp ->
+        val filtered = if (showTorrentStreams) {
+            grp.streams
+        } else {
+            grp.streams.filterNot { it.isTorrentOnly }
+        }
+        val sortedWithinGroup = when (sortOption) {
+            StreamSortOption.ADDON_ORDER -> filtered
+            StreamSortOption.QUALITY -> filtered.sortedWith(
+                compareByDescending<StremioStream> { it.resolutionRank }
+                    .thenByDescending { it.hasHdrOrDv }
+                    .thenByDescending { it.parsedSizeBytes ?: 0L },
+            )
+            StreamSortOption.SIZE -> filtered.sortedWith(
+                compareByDescending<StremioStream> { it.parsedSizeBytes ?: 0L }
+                    .thenByDescending { it.resolutionRank },
+            )
+        }
+        sortedWithinGroup.mapIndexed { idx, stream ->
+            StreamPickerRowItem(
+                addonId = grp.addonId,
+                addonName = grp.addonName,
+                indexInGroup = idx,
+                stream = stream,
+            )
+        }
+    }
+    val flattened = flattenedByGroup.flatten()
+    val direct = flattened.filter { it.stream.isDirectPlayable }
+    val torrent = flattened.filter { it.stream.isTorrentStream }
+    val external = flattened.filter { !it.stream.isDirectPlayable && !it.stream.isTorrentStream }
+
+    return when (streamOrderPreference) {
+        StreamOrderPreference.DIRECT_FIRST -> direct + torrent + external
+        StreamOrderPreference.TORRENT_FIRST -> torrent + direct + external
+        StreamOrderPreference.MIXED_BY_QUALITY -> {
+            val combinedPlayable = direct + torrent
+            val mixedSorted = when (sortOption) {
+                StreamSortOption.SIZE -> combinedPlayable.sortedWith(
+                    compareByDescending<StreamPickerRowItem> { it.stream.parsedSizeBytes ?: 0L }
+                        .thenByDescending { it.stream.resolutionRank }
+                        .thenByDescending { it.stream.hasHdrOrDv }
+                        .thenBy { it.stream.streamSortPriority },
+                )
+                StreamSortOption.ADDON_ORDER,
+                StreamSortOption.QUALITY,
+                -> combinedPlayable.sortedWith(
+                    compareByDescending<StreamPickerRowItem> { it.stream.resolutionRank }
+                        .thenByDescending { it.stream.hasHdrOrDv }
+                        .thenByDescending { it.stream.parsedSizeBytes ?: 0L }
+                        .thenBy { it.stream.streamSortPriority },
+                )
+            }
+            mixedSorted + external
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -743,6 +963,8 @@ private fun StreamsPickerSheetContent(
     groups: List<AddonStreamsGroup>,
     statuses: List<AddonStatusItem>,
     isStreamingServerConnected: Boolean,
+    streamOrderPreference: StreamOrderPreference,
+    showTorrentStreams: Boolean,
     onSelectDirectStream: (StremioStream) -> Unit,
     onSelectTorrentStream: (StremioStream) -> Unit,
     onOpenExternalStream: (String) -> Unit,
@@ -751,39 +973,13 @@ private fun StreamsPickerSheetContent(
     val firstStreamFocusRequester = remember { FocusRequester() }
     var sortOption by rememberSaveable { mutableStateOf(StreamSortOption.ADDON_ORDER) }
 
-    val sortedGroups = remember(groups, sortOption) {
-        groups.map { grp ->
-            val sortedList = when (sortOption) {
-                StreamSortOption.ADDON_ORDER -> grp.streams
-                StreamSortOption.QUALITY -> grp.streams.sortedWith(
-                    compareByDescending<StremioStream> { it.resolutionRank }
-                        .thenByDescending { it.hasHdrOrDv }
-                        .thenByDescending { it.parsedSizeBytes ?: 0L },
-                )
-                StreamSortOption.SIZE -> grp.streams.sortedWith(
-                    compareByDescending<StremioStream> { it.parsedSizeBytes ?: 0L }
-                        .thenByDescending { it.resolutionRank },
-                )
-            }
-            grp.copy(streams = sortedList)
-        }
-    }
-
-    val orderedRows = remember(sortedGroups) {
-        val flattened = sortedGroups.flatMap { grp ->
-            grp.streams.mapIndexed { idx, stream ->
-                StreamPickerRowItem(
-                    addonId = grp.addonId,
-                    addonName = grp.addonName,
-                    indexInGroup = idx,
-                    stream = stream,
-                )
-            }
-        }
-        val direct = flattened.filter { it.stream.isDirectPlayable }
-        val torrent = flattened.filter { it.stream.isTorrentStream }
-        val external = flattened.filter { !it.stream.isDirectPlayable && !it.stream.isTorrentStream }
-        direct + torrent + external
+    val orderedRows = remember(groups, streamOrderPreference, sortOption, showTorrentStreams) {
+        buildOrderedStreamRows(
+            groups = groups,
+            streamOrderPreference = streamOrderPreference,
+            sortOption = sortOption,
+            showTorrentStreams = showTorrentStreams,
+        )
     }
     val firstPlayableKey = remember(orderedRows, isStreamingServerConnected) {
         orderedRows
@@ -936,10 +1132,11 @@ private fun StreamsPickerSheetContent(
             }
         }
 
-        val totalStreams = groups.sumOf { it.streams.size }
-        if (totalStreams == 0) {
+        if (orderedRows.isEmpty()) {
             Text(
-                text = stringResource(R.string.vod_streams_empty),
+                text = stringResource(
+                    if (!showTorrentStreams) R.string.vod_streams_empty_torrents_hidden else R.string.vod_streams_empty,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 16.dp),
@@ -957,64 +1154,82 @@ private fun StreamsPickerSheetContent(
             val torrentItems = orderedRows.filter { it.stream.isTorrentStream }
             val externalItems = orderedRows.filter { !it.stream.isDirectPlayable && !it.stream.isTorrentStream }
 
-            if (directItems.isNotEmpty()) {
-                val directByAddon = directItems.groupBy { it.addonId }
-                directByAddon.forEach { (addonId, rows) ->
-                    item(key = "header_direct_$addonId") {
-                        Text(
-                            text = rows.first().addonName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    items(
-                        items = rows,
-                        key = { "stream_direct_${it.addonId}_${it.indexInGroup}" },
-                    ) { row ->
-                        val itemKey = "${row.addonId}_${row.indexInGroup}"
-                        StreamOptionRow(
-                            stream = row.stream,
-                            isStreamingServerConnected = isStreamingServerConnected,
-                            onClick = { onSelectDirectStream(row.stream) },
-                            modifier = if (itemKey == firstPlayableKey) {
-                                Modifier.focusRequester(firstStreamFocusRequester)
-                            } else {
-                                Modifier
-                            },
-                            testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
-                        )
-                    }
+            if (streamOrderPreference == StreamOrderPreference.MIXED_BY_QUALITY) {
+                val mixedPlayable = orderedRows.filter { it.stream.isDirectPlayable || it.stream.isTorrentStream }
+                items(
+                    items = mixedPlayable,
+                    key = { "stream_mixed_${it.addonId}_${it.indexInGroup}" },
+                ) { row ->
+                    val itemKey = "${row.addonId}_${row.indexInGroup}"
+                    StreamOptionRow(
+                        stream = row.stream,
+                        isStreamingServerConnected = isStreamingServerConnected,
+                        addonLabel = row.addonName,
+                        onClick = {
+                            if (row.stream.isDirectPlayable) {
+                                onSelectDirectStream(row.stream)
+                            } else if (row.stream.isTorrentStream) {
+                                onSelectTorrentStream(row.stream)
+                            }
+                        },
+                        modifier = if (itemKey == firstPlayableKey) {
+                            Modifier.focusRequester(firstStreamFocusRequester)
+                        } else {
+                            Modifier
+                        },
+                        testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
+                    )
                 }
-            }
+            } else {
+                val sections = when (streamOrderPreference) {
+                    StreamOrderPreference.TORRENT_FIRST -> listOf(
+                        "torrent" to torrentItems,
+                        "direct" to directItems,
+                    )
+                    StreamOrderPreference.DIRECT_FIRST,
+                    StreamOrderPreference.MIXED_BY_QUALITY,
+                    -> listOf(
+                        "direct" to directItems,
+                        "torrent" to torrentItems,
+                    )
+                }
 
-            if (torrentItems.isNotEmpty()) {
-                val torrentByAddon = torrentItems.groupBy { it.addonId }
-                torrentByAddon.forEach { (addonId, rows) ->
-                    item(key = "header_torrent_$addonId") {
-                        Text(
-                            text = rows.first().addonName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    items(
-                        items = rows,
-                        key = { "stream_torrent_${it.addonId}_${it.indexInGroup}" },
-                    ) { row ->
-                        val itemKey = "${row.addonId}_${row.indexInGroup}"
-                        StreamOptionRow(
-                            stream = row.stream,
-                            isStreamingServerConnected = isStreamingServerConnected,
-                            onClick = { onSelectTorrentStream(row.stream) },
-                            modifier = if (itemKey == firstPlayableKey) {
-                                Modifier.focusRequester(firstStreamFocusRequester)
-                            } else {
-                                Modifier
-                            },
-                            testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
-                        )
+                sections.forEach { (sectionKey, sectionItems) ->
+                    if (sectionItems.isNotEmpty()) {
+                        val groupedByAddon = sectionItems.groupBy { it.addonId }
+                        groupedByAddon.forEach { (addonId, rows) ->
+                            item(key = "header_${sectionKey}_$addonId") {
+                                Text(
+                                    text = rows.first().addonName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                            items(
+                                items = rows,
+                                key = { "stream_${sectionKey}_${it.addonId}_${it.indexInGroup}" },
+                            ) { row ->
+                                val itemKey = "${row.addonId}_${row.indexInGroup}"
+                                StreamOptionRow(
+                                    stream = row.stream,
+                                    isStreamingServerConnected = isStreamingServerConnected,
+                                    onClick = {
+                                        if (row.stream.isDirectPlayable) {
+                                            onSelectDirectStream(row.stream)
+                                        } else if (row.stream.isTorrentStream) {
+                                            onSelectTorrentStream(row.stream)
+                                        }
+                                    },
+                                    modifier = if (itemKey == firstPlayableKey) {
+                                        Modifier.focusRequester(firstStreamFocusRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                    testTag = "vod_stream_item_${row.addonId}_${row.indexInGroup}",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1060,6 +1275,7 @@ private fun StreamOptionRow(
     isStreamingServerConnected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    addonLabel: String? = null,
     testTag: String,
 ) {
     val isTorrent = stream.isTorrentStream
@@ -1092,6 +1308,13 @@ private fun StreamOptionRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (!addonLabel.isNullOrBlank()) {
+                    Text(
+                        text = addonLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Text(
                     text = stream.displayHeadline,
                     style = MaterialTheme.typography.titleSmall,

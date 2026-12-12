@@ -470,4 +470,134 @@
     <string name="torrent_error_timeout_title">Connection timed out</string>
     <string name="torrent_error_rejected_title">Streaming server error</string>
     <string name="torrent_error_generic">Unable to start torrent stream.</string>
+
+    <!-- Stream Preferences & Torrentio Settings -->
+    <string name="playback_stream_order_title">Stream order</string>
+    <string name="playback_stream_order_subtitle">Choose how direct, debrid, and torrent streams are ordered in stream lists.</string>
+    <string name="playback_stream_order_direct_first">Direct and debrid links first</string>
+    <string name="playback_stream_order_torrent_first">Torrent streams first</string>
+    <string name="playback_stream_order_mixed_quality">Mixed by quality</string>
+    <string name="playback_torrent_streams_title">Torrent streams</string>
+    <string name="playback_torrent_streams_subtitle">Show or hide torrent-only streams. When hidden, torrent streams never appear and the torrent engine never starts; direct and debrid links keep working.</string>
+    <string name="playback_torrent_streams_show">Show</string>
+    <string name="playback_torrent_streams_hide">Hide</string>
+    <string name="vod_streams_empty_torrents_hidden">No direct or debrid streams found. Torrent streams are currently hidden in Settings &gt; Playback.</string>
+
+    <string name="addons_settings_button">Settings</string>
+    <string name="addons_torrentio_qr_title">Configure Torrentio</string>
+    <string name="addons_torrentio_qr_subtitle">No browser is available on this device. Open this address on your phone or scan the QR code:</string>
+    <string name="addons_torrentio_qr_content_description">QR code for https://torrentio.strem.fun</string>
+
+    <!-- Recent Playback History & Resume Indicators -->
+    <string name="vod_recent_history_title">Recent playback history</string>
+    <string name="vod_recent_history_clear">Clear</string>
+    <string name="vod_recent_history_empty_title">No recent playback yet</string>
+    <string name="vod_recent_history_empty_subtitle">Movies and episodes you watch will appear here with resume progress.</string>
+    <string name="vod_resume_badge_percent">Resume · %1$d%%</string>
+    <string name="vod_resume_badge">Resume</string>
+    <string name="vod_watched_badge">Watched</string>
+    <string name="vod_recent_badge">Recent</string>
+    <string name="vod_resume_button">Resume</string>
+    <string name="vod_resume_episode">Resume S%1$d E%2$d</string>
+    <string name="vod_resume_at_time">Resuming at %1$s</string>
+    <string name="vod_remove_history">Remove from playback history</string>
+    <string name="history_type_live">Live</string>
+    <string name="history_type_movie">Movie</string>
+    <string name="history_type_episode">Episode</string>
+    <string name="history_when_just_now">Just now</string>
+    <string name="history_when_minutes_ago">%1$dm ago</string>
+    <string name="history_when_hours_ago">%1$dh ago</string>
+    <string name="history_when_yesterday">Yesterday</string>
+    <string name="history_entry_unavailable">Unavailable</string>
+    <string name="history_entry_addon_removed">Addon removed (%1$s)</string>
+    <string name="history_entry_addon_removed_generic">Addon removed</string>
+    <string name="history_action_remove">Remove</string>
+
+    <!-- Settings > History -->
+    <string name="settings_history_title">History</string>
+    <string name="settings_history_summary_active">Active • Keep: %1$s</string>
+    <string name="settings_history_summary_paused">Paused • Keep: %1$s</string>
+    <string name="history_settings_title">History</string>
+    <string name="history_pause_title">Pause history</string>
+    <string name="history_pause_subtitle">Do not record channels, movies, or episodes watched while paused, and hide paused periods.</string>
+    <string name="history_retention_title">Keep history for</string>
+    <string name="history_retention_subtitle">Automatically hide and prune entries older than the selected window.</string>
+    <string name="history_retention_30_days">30 days</string>
+    <string name="history_retention_90_days">90 days</string>
+    <string name="history_retention_forever">Forever</string>
+    <string name="history_clear_title">Clear playback history</string>
+    <string name="history_clear_subtitle">Remove all recently watched Live TV channels, movies, and episodes. My List is preserved.</string>
+    <string name="history_clear_button">Clear history</string>
+    <string name="history_clear_confirm_title">Clear playback history?</string>
+    <string name="history_clear_confirm_message">This removes all Live TV, movie, and episode entries from your playback history. Your Favorites and My List will not be removed.</string>
+    <string name="history_clear_confirm_action">Clear history</string>
+    <string name="history_cleared_notice">Playback history cleared.</string>
+
+    <!-- Cloudflare WARP Built-in VPN -->
+    <string name="settings_warp_title">Cloudflare WARP (Built-in VPN)</string>
+    <string name="settings_warp_connected_summary">Connected · %1$s</string>
+    <string name="settings_warp_disconnected_summary">Disconnected · Anti-throttling WireGuard tunnel</string>
+    <string name="settings_warp_connecting_summary">Connecting WARP tunnel…</string>
+    <string name="settings_warp_error_summary">Connection issue · Tap to inspect</string>
+    <string name="warp_nav_badge">WARP</string>
+
+    <string name="warp_settings_title">Cloudflare WARP VPN</string>
+    <string name="warp_status_connected">Connected via Cloudflare WARP</string>
+    <string name="warp_status_connecting">Starting WireGuard tunnel…</string>
+    <string name="warp_status_registering">Registering free WARP profile…</string>
+    <string name="warp_status_disconnected">Disconnected</string>
+    <string name="warp_status_error">Tunnel error</string>
+    <string name="warp_status_subtitle_ready">Profile ready (%1$s) · %2$s</string>
+    <string name="warp_status_subtitle_unregistered">No profile yet · Connect will auto-register a free WireGuard keypair</string>
+    <string name="warp_connect_button">Connect WARP</string>
+    <string name="warp_disconnect_button">Disconnect</string>
+    <string name="warp_traffic_down">Down: %1$s</string>
+    <string name="warp_traffic_up">Up: %1$s</string>
+    <string name="warp_permission_denied">Android VPN permission is required to start Cloudflare WARP.</string>
+
+    <string name="warp_routing_section_title">Traffic &amp; Split Tunneling</string>
+    <string name="warp_scope_app_only">PureStream Only</string>
+    <string name="warp_scope_app_only_desc">Route only IPTV, VOD, addons, and built-in torrent traffic through WARP.</string>
+    <string name="warp_scope_entire_device">Entire Device</string>
+    <string name="warp_scope_entire_device_desc">Route all apps on this device through WARP.</string>
+    <string name="warp_bypass_lan_title">Bypass local network (LAN)</string>
+    <string name="warp_bypass_lan_summary">Keep local routers, NAS devices, and external LAN servers reachable directly.</string>
+    <string name="warp_auto_connect_title">Connect on app launch</string>
+    <string name="warp_auto_connect_summary">Automatically start WARP when PureStream opens (after VPN permission is granted).</string>
+
+    <string name="warp_verify_section_title">Tunnel Verification</string>
+    <string name="warp_verify_button">Test Cloudflare Trace</string>
+    <string name="warp_verify_checking">Checking…</string>
+    <string name="warp_verify_caveat">WARP routes through the nearest Cloudflare data center to prevent ISP throttling and mask your IP, but it cannot change your country for geo-locked channels.</string>
+    <string name="warp_trace_active">%1$s · PoP %2$s · IP %3$s</string>
+    <string name="warp_trace_inactive">WARP inactive (%1$s) · PoP %2$s · IP %3$s</string>
+
+    <string name="warp_profile_section_title">WireGuard Profile &amp; Keys</string>
+    <string name="warp_profile_account_free">Free WARP</string>
+    <string name="warp_profile_account_plus">WARP+</string>
+    <string name="warp_profile_account_custom">Custom .conf</string>
+    <string name="warp_profile_details_line">Endpoint: %1$s · Tunnel IP: %2$s</string>
+    <string name="warp_profile_device_line">Device ID: %1$s</string>
+    <string name="warp_register_new_button">Register New Profile</string>
+    <string name="warp_license_button">WARP+ Key</string>
+    <string name="warp_import_button">Import .conf</string>
+    <string name="warp_export_button">View / QR .conf</string>
+    <string name="warp_reset_button">Reset</string>
+
+    <string name="warp_license_dialog_title">Apply WARP+ License Key</string>
+    <string name="warp_license_dialog_hint">Enter your WARP+ license key</string>
+    <string name="warp_license_apply_action">Apply</string>
+    <string name="warp_import_dialog_title">Import WireGuard .conf</string>
+    <string name="warp_import_dialog_hint">[Interface]\nPrivateKey = …\nAddress = 172.16.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = engage.cloudflareclient.com:2408</string>
+    <string name="warp_import_action">Import</string>
+    <string name="warp_export_dialog_title">WireGuard Profile (.conf)</string>
+    <string name="warp_export_reveal_key">Show private key</string>
+    <string name="warp_export_hide_key">Hide private key</string>
+    <string name="warp_export_copy_action">Copy .conf</string>
+    <string name="warp_export_qr_desc">QR code for WireGuard configuration</string>
+    <string name="warp_copied_notice">WireGuard configuration copied to clipboard.</string>
+    <string name="warp_registered_notice">New Cloudflare WARP profile registered.</string>
+    <string name="warp_imported_notice">Custom WireGuard configuration imported.</string>
+    <string name="warp_license_applied_notice">WARP account updated.</string>
+    <string name="warp_profile_reset_notice">WARP profile cleared.</string>
 </resources>

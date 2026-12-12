@@ -102,6 +102,10 @@ data class TorrentLaunchSpec(
     val streamName: String = "",
     val resumePositionMs: Long = 0L,
     val isMagnetLaunch: Boolean = false,
+    val sourceAddonId: Long = 0L,
+    val sourceAddonManifestId: String = "",
+    val sourceAddonName: String = "",
+    val streamKey: String = "",
 )
 
 class TorrentLaunchSessionStore {

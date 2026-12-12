@@ -33,6 +33,10 @@ class CommandRouter(
         _pendingAction.value = CommandAction.OpenVodSession(sessionId)
     }
 
+    fun openTorrentConnect(torrentSessionId: String) {
+        _pendingAction.value = CommandAction.OpenTorrentConnect(torrentSessionId)
+    }
+
     fun consumePendingSearchQuery(): String? {
         val query = _pendingSearchQuery.value
         _pendingSearchQuery.value = null

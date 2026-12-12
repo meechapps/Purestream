@@ -21,6 +21,16 @@ interface VodLibraryDao {
     )
     fun observeContinueWatching(): Flow<List<VodLibraryEntity>>
 
+    @Query(
+        """
+        SELECT * FROM vod_library
+        WHERE lastWatchedAt > 0
+        ORDER BY lastWatchedAt DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentPlaybackHistory(limit: Int = 20): Flow<List<VodLibraryEntity>>
+
     @Query("SELECT * FROM vod_library WHERE metaKey = :metaKey LIMIT 1")
     fun observeEntry(metaKey: String): Flow<VodLibraryEntity?>
 
@@ -40,6 +50,12 @@ interface VodLibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: VodLibraryEntity)
 
-    @Query("UPDATE vod_library SET positionMs = 0, durationMs = 0, lastWatchedAt = 0 WHERE metaKey = :metaKey")
+    @Query("UPDATE vod_library SET positionMs = 0, durationMs = 0, lastWatchedAt = 0, isCompleted = 0 WHERE metaKey = :metaKey")
     suspend fun clearContinueWatching(metaKey: String)
+
+    @Query("UPDATE vod_library SET positionMs = 0, durationMs = 0, lastWatchedAt = 0, isCompleted = 0 WHERE lastWatchedAt > 0")
+    suspend fun clearAllPlaybackHistory()
+
+    @Query("UPDATE vod_library SET positionMs = 0, durationMs = 0, lastWatchedAt = 0, isCompleted = 0 WHERE lastWatchedAt > 0 AND lastWatchedAt < :cutoffMs")
+    suspend fun prunePlaybackHistoryOlderThan(cutoffMs: Long)
 }

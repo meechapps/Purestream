@@ -4,6 +4,7 @@ import com.example.core.database.ChannelDao
 import com.example.core.database.ChannelEntity
 import com.example.core.database.ChannelGroupSummary
 import com.example.core.database.ChannelPlaybackInfo
+import com.example.settings.data.HistorySettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -26,6 +27,7 @@ data class ChannelMetadata(
 
 class ChannelRepository(
     private val channelDao: ChannelDao,
+    private val historySettingsRepository: HistorySettingsRepository? = null,
 ) {
     val groups: Flow<List<ChannelGroupSummary>> = channelDao.observeGroups()
     val totalChannelCount: Flow<Int> = channelDao.observeTotalChannelCount()
@@ -123,7 +125,13 @@ class ChannelRepository(
         val cleanQuery = query.trim()
         when (groupKey) {
             FAVORITES_GROUP_KEY -> channelDao.getFavoriteChannelsPage(cleanQuery, limit, offset)
-            RECENTS_GROUP_KEY -> if (offset == 0) channelDao.getRecentChannels(cleanQuery) else emptyList()
+            RECENTS_GROUP_KEY -> if (offset == 0) {
+                val raw = channelDao.getRecentChannels(cleanQuery)
+                val settings = historySettingsRepository?.getSettings()
+                if (settings == null) raw else raw.filterNot { settings.isTimestampExcluded(it.lastWatchedAt) }
+            } else {
+                emptyList()
+            }
             ALL_CHANNELS_GROUP_KEY -> channelDao.getChannelsPage(null, cleanQuery, limit, offset)
             else -> channelDao.getChannelsPage(groupKey, cleanQuery, limit, offset)
         }
@@ -136,7 +144,11 @@ class ChannelRepository(
         val cleanQuery = query.trim()
         when (groupKey) {
             FAVORITES_GROUP_KEY -> channelDao.countFavoritesMatching(cleanQuery)
-            RECENTS_GROUP_KEY -> channelDao.getRecentChannels(cleanQuery).size
+            RECENTS_GROUP_KEY -> {
+                val raw = channelDao.getRecentChannels(cleanQuery)
+                val settings = historySettingsRepository?.getSettings()
+                if (settings == null) raw.size else raw.count { !settings.isTimestampExcluded(it.lastWatchedAt) }
+            }
             ALL_CHANNELS_GROUP_KEY -> channelDao.countChannelsMatching(null, cleanQuery)
             else -> channelDao.countChannelsMatching(groupKey, cleanQuery)
         }
@@ -179,7 +191,25 @@ class ChannelRepository(
         }
     }
 
+    fun observeRecentWatchedChannels(limit: Int = 20): Flow<List<ChannelEntity>> =
+        channelDao.observeRecentWatchedChannels(limit)
+
+    suspend fun clearChannelWatchHistory(channelId: Long) = withContext(Dispatchers.IO) {
+        channelDao.clearChannelWatchHistory(channelId)
+    }
+
+    suspend fun clearAllWatchHistory() = withContext(Dispatchers.IO) {
+        channelDao.clearAllWatchHistory()
+    }
+
+    suspend fun pruneWatchHistoryOlderThan(cutoffMs: Long) = withContext(Dispatchers.IO) {
+        channelDao.pruneWatchHistoryOlderThan(cutoffMs)
+    }
+
     suspend fun recordWatched(channelId: Long) = withContext(Dispatchers.IO) {
+        if (historySettingsRepository?.isHistoryPaused() == true) {
+            return@withContext
+        }
         channelDao.recordWatched(channelId, System.currentTimeMillis())
     }
 

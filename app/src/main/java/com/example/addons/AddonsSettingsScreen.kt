@@ -1,6 +1,12 @@
 package com.example.addons
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
@@ -30,6 +37,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -39,7 +47,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import com.example.ui.components.PureStreamTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,26 +61,89 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.addons.data.RegisteredAddon
+import com.example.ui.components.PureStreamTextField
 import com.example.ui.theme.LocalTvModeState
 import com.example.ui.theme.RegisterTvInitialFocus
 import com.example.ui.theme.pureStreamTextFieldColors
 import com.example.ui.theme.requestFocusSafely
 import com.example.ui.theme.tvFocusStyle
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+
+internal const val TORRENTIO_PUBLIC_URL = "https://torrentio.strem.fun"
+
+internal fun isTorrentioAddon(addon: RegisteredAddon): Boolean {
+    val domain = addon.domain.trim().lowercase()
+    val manifestId = addon.manifestId.trim().lowercase()
+    return domain == "torrentio.strem.fun" ||
+        domain.endsWith(".torrentio.strem.fun") ||
+        manifestId == "com.stremio.torrentio.addon" ||
+        manifestId.contains("torrentio")
+}
+
+internal fun tryOpenExternalBrowserUrl(context: Context, url: String): Boolean {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val canResolve = runCatching {
+        context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null
+    }.getOrDefault(false)
+    if (!canResolve) return false
+    return runCatching {
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
+
+internal fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
+    return runCatching {
+        val hints = mapOf(
+            EncodeHintType.MARGIN to 2,
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+        )
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        val width = matrix.width
+        val height = matrix.height
+        val pixels = IntArray(width * height)
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                pixels[rowOffset + x] = if (matrix[x, y]) {
+                    android.graphics.Color.BLACK
+                } else {
+                    android.graphics.Color.WHITE
+                }
+            }
+        }
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, width, 0, 0, width, height)
+        }
+    }.getOrNull()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,19 +154,22 @@ fun AddonsSettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val tvModeState = LocalTvModeState.current
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val addFabFocusRequester = remember { FocusRequester() }
     val urlInputFocusRequester = remember { FocusRequester() }
+    val torrentioQrCloseFocusRequester = remember { FocusRequester() }
+    var showTorrentioQrDialog by rememberSaveable { mutableStateOf(false) }
 
     RegisterTvInitialFocus(
         key = "addons_settings",
         focusRequester = addFabFocusRequester,
         label = "addons_add_fab",
-        enabled = tvModeState.isTvMode && !uiState.isAddDialogOpen,
+        enabled = tvModeState.isTvMode && !uiState.isAddDialogOpen && !showTorrentioQrDialog,
     )
 
-    LaunchedEffect(tvModeState.isTvMode, uiState.isAddDialogOpen) {
-        if (tvModeState.isTvMode && !uiState.isAddDialogOpen) {
+    LaunchedEffect(tvModeState.isTvMode, uiState.isAddDialogOpen, showTorrentioQrDialog) {
+        if (tvModeState.isTvMode && !uiState.isAddDialogOpen && !showTorrentioQrDialog) {
             addFabFocusRequester.requestFocusSafely()
         }
     }
@@ -219,6 +293,12 @@ fun AddonsSettingsScreen(
                             onMoveUp = { viewModel.moveAddon(addon.id, moveUp = true) },
                             onMoveDown = { viewModel.moveAddon(addon.id, moveUp = false) },
                             onDelete = { viewModel.requestDeleteAddon(addon) },
+                            onOpenTorrentioSettings = {
+                                val opened = tryOpenExternalBrowserUrl(context, TORRENTIO_PUBLIC_URL)
+                                if (!opened) {
+                                    showTorrentioQrDialog = true
+                                }
+                            },
                         )
                     }
                 }
@@ -345,6 +425,69 @@ fun AddonsSettingsScreen(
             },
         )
     }
+
+    if (showTorrentioQrDialog) {
+        val qrBitmap = remember { generateQrBitmap(TORRENTIO_PUBLIC_URL) }
+        LaunchedEffect(showTorrentioQrDialog, tvModeState.isTvMode) {
+            if (tvModeState.isTvMode) {
+                torrentioQrCloseFocusRequester.requestFocusSafely()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showTorrentioQrDialog = false },
+            title = { Text(text = stringResource(R.string.addons_torrentio_qr_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("torrentio_qr_dialog"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.addons_torrentio_qr_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = TORRENTIO_PUBLIC_URL,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("torrentio_qr_url_text"),
+                    )
+                    if (qrBitmap != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White,
+                        ) {
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = stringResource(R.string.addons_torrentio_qr_content_description),
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .size(200.dp)
+                                    .testTag("torrentio_qr_image"),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showTorrentioQrDialog = false },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .focusRequester(torrentioQrCloseFocusRequester)
+                        .tvFocusStyle(RoundedCornerShape(50), focusLabel = "torrentio_qr_close")
+                        .testTag("torrentio_qr_close_button"),
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -357,6 +500,7 @@ private fun AddonCard(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
+    onOpenTorrentioSettings: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(18.dp)
     val resources = addon.manifest.supportedResourceNames
@@ -490,11 +634,33 @@ private fun AddonCard(
                 }
             }
 
+            val isTorrentio = isTorrentioAddon(addon)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isTorrentio) {
+                    OutlinedButton(
+                        onClick = onOpenTorrentioSettings,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusStyle(
+                                shape = RoundedCornerShape(50),
+                                focusLabel = "addon_settings_${addon.id}",
+                            )
+                            .testTag("addon_settings_${addon.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.addons_settings_button))
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                }
                 IconButton(
                     onClick = onMoveUp,
                     enabled = canMoveUp,

@@ -2,6 +2,7 @@ package com.example.streaming
 
 import com.example.addons.data.MagnetUriParser
 import com.example.addons.data.TorrentStreamSpec
+import com.example.settings.data.PlaybackSettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -18,6 +20,7 @@ class StreamingServerRepository(
     private val torrServerClient: TorrServerClient? = null,
     private val embeddedTorrServerManager: EmbeddedTorrServerManager? = null,
     private val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val playbackSettingsRepository: PlaybackSettingsRepository? = null,
 ) {
     private val _connectionState = MutableStateFlow(StreamingServerConnectionState())
     val connectionState: StateFlow<StreamingServerConnectionState> = _connectionState.asStateFlow()
@@ -29,6 +32,18 @@ class StreamingServerRepository(
                 .collect { settings ->
                     onSettingsChanged(settings)
                 }
+        }
+        playbackSettingsRepository?.let { playbackRepo ->
+            appScope.launch {
+                playbackRepo.settings
+                    .map { it.showTorrentStreams }
+                    .distinctUntilChanged()
+                    .collect { showTorrents ->
+                        if (!showTorrents) {
+                            embeddedTorrServerManager?.stopAll()
+                        }
+                    }
+            }
         }
     }
 
@@ -170,6 +185,17 @@ class StreamingServerRepository(
     suspend fun testConnection(rawUrlOverride: String? = null): Result<StreamingServerInfo> {
         val current = settingsRepository.getSettings()
         val effectiveMode = resolveEffectiveMode(current.backendMode)
+
+        if (playbackSettingsRepository?.getSettings()?.showTorrentStreams == false) {
+            embeddedTorrServerManager?.stopAll()
+            return Result.failure(
+                StreamingServerRequestException(
+                    summary = "Torrent streams are hidden in Playback settings.",
+                    rawDetails = "Set Torrent streams to Show in Settings > Playback to start the torrent engine.",
+                    isUnreachable = true,
+                ),
+            )
+        }
 
         if (effectiveMode == StreamingServerBackendMode.BUILTIN_TORRSERVER) {
             return testConnectionInternal(
@@ -327,6 +353,14 @@ class StreamingServerRepository(
     )
 
     private suspend fun requireConnectedBackend(ensureEmbeddedStarted: Boolean): ResolvedBackend {
+        if (playbackSettingsRepository?.getSettings()?.showTorrentStreams == false) {
+            embeddedTorrServerManager?.stopAll()
+            throw StreamingServerRequestException(
+                summary = "Torrent streams are hidden in Playback settings.",
+                rawDetails = "Set Torrent streams to Show in Settings > Playback to stream torrents.",
+                isUnreachable = true,
+            )
+        }
         val settings = settingsRepository.getSettings()
         val effectiveMode = resolveEffectiveMode(settings.backendMode)
         if (!settings.isEnabled) {

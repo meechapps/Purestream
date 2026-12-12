@@ -141,6 +141,7 @@ class GeminiAssistantClient internal constructor(
                 - Live TV: call search_channels to find channels, and play_channel using its numeric channel_id to start playback.
                 - TV Guide: call search_guide or whats_on_now to answer what is on TV now or upcoming, and play_channel when the user asks to watch a programme.
                 - Movies & Series (addons and provider VOD): call search_titles to search movies/series across both sources, get_title_details for year/rating/cast/description/seasons, list_streams(id, season, episode) to see playable streams (including from your provider), and play_stream(index) to start playing the chosen stream.
+                - Playback History: call get_recent_history(limit) (up to 10) to answer what the user was recently watching, and call play_last_watched() when asked to play or resume what they were watching.
                 - If a search returns 0 matches, clearly tell the user no matches were found and suggest checking Playlists or Addons.
                 - If several Live TV channels match, keep your reply short and invite the user to tap one of the channel chips below your message or tell you which to play.
                 - If the user asks to open a screen (live, guide, vod, favorites, settings, playlists), call open_screen.
@@ -233,6 +234,7 @@ class GeminiAssistantClient internal constructor(
 
                     if ((call.name == LiveAssistantToolNames.PLAY_CHANNEL ||
                             call.name == LiveAssistantToolNames.PLAY_STREAM ||
+                            call.name == LiveAssistantToolNames.PLAY_LAST_WATCHED ||
                             call.name == LiveAssistantToolNames.OPEN_SCREEN) &&
                         toolResult is ToolResult.Success
                     ) {

@@ -29,6 +29,7 @@ sealed interface AppCommand {
 sealed interface CommandAction {
     data class OpenChannel(val channelId: Long) : CommandAction
     data class OpenVodSession(val sessionId: String) : CommandAction
+    data class OpenTorrentConnect(val torrentSessionId: String) : CommandAction
     data class SearchChannels(val query: String) : CommandAction
     data class NavigateToScreen(val screen: AppScreenTarget) : CommandAction
 }

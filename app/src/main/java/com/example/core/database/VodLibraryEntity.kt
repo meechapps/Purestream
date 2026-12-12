@@ -30,13 +30,19 @@ data class VodLibraryEntity(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val lastWatchedAt: Long = 0L,
+    val isCompleted: Boolean = false,
     val torrentInfoHash: String = "",
     val torrentFileIdx: Int? = null,
     val torrentSources: String = "",
     val torrentFilename: String = "",
+    val sourceAddonId: Long = 0L,
+    val sourceAddonManifestId: String = "",
+    val sourceAddonName: String = "",
+    val streamKey: String = "",
 ) {
     companion object {
         const val TYPE_TORRENT = "torrent"
+        const val PROVIDER_SOURCE_MANIFEST_ID = "__PROVIDER__"
 
         fun buildMetaKey(type: String, metaId: String): String =
             "${type.trim().lowercase()}:${metaId.trim()}"
